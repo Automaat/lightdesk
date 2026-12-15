@@ -13,3 +13,28 @@ CREATE TABLE IF NOT EXISTS snapshots (
   shares bigint,
   PRIMARY KEY (media_id, observed_at)
 );
+
+CREATE TABLE IF NOT EXISTS instagram (
+  one boolean PRIMARY KEY DEFAULT true CHECK (one),
+  disabled boolean NOT NULL DEFAULT false,
+  credential bytea,
+  issued_at timestamptz,
+  expires_at timestamptz,
+  scheduled boolean NOT NULL DEFAULT false,
+  next_run timestamptz,
+  last_success timestamptz,
+  failures integer NOT NULL DEFAULT 0,
+  problem text,
+  retry_at timestamptz,
+  older_cursor text,
+  CHECK ((credential IS NULL) = (expires_at IS NULL))
+);
+INSERT INTO instagram DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS account_history (
+  observed_at timestamptz PRIMARY KEY,
+  followers bigint
+);
+CREATE TABLE IF NOT EXISTS daily_reach (
+  period_end timestamptz PRIMARY KEY,
+  reach bigint NOT NULL
+);

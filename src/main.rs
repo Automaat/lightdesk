@@ -1,5 +1,7 @@
 mod data;
 mod meta;
+mod oauth;
+mod sync;
 
 use anyhow::{Context, Result};
 use axum::{
@@ -28,10 +30,34 @@ enum Error {
     NotConnected,
     Busy,
     Sample,
+    Quota(i64),
+    Access,
+    Storage,
+    Temporary,
+    History,
+    Confirm,
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, msg) = match self {
+            Self::Quota(_) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Limit Meta. Sprawdź termin kolejnej próby w ustawieniach.",
+            ),
+            Self::Access => (
+                StatusCode::FORBIDDEN,
+                "Połącz konto ponownie i zezwól na odczyt statystyk.",
+            ),
+            Self::Storage => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Nie udało się odczytać klucza lub zapisać połączenia.",
+            ),
+            Self::Temporary => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Meta chwilowo nie odpowiada. Spróbuj później.",
+            ),
+            Self::History => (StatusCode::CONFLICT, "Brak kolejnej strony historii."),
+            Self::Confirm => (StatusCode::BAD_REQUEST, "Potwierdź usunięcie danych."),
             Self::Invalid => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź nagłówki, daty, formaty i liczby. Maksymalnie 2000 unikalnych pomiarów z jednego konta.",
@@ -71,6 +97,7 @@ impl From<tokio_postgres::Error> for Error {
 struct App {
     db: tokio_postgres::Config,
     meta: Option<Arc<meta::Meta>>,
+    oauth: Option<Arc<oauth::OAuth>>,
     sync: Arc<Mutex<()>>,
 }
 impl App {
@@ -87,23 +114,32 @@ impl App {
     async fn save(&self, rows: &[Post]) -> Result<(), Error> {
         data::validate(rows)?;
         let account = &rows[0].account_id;
+        let mut db = self.connect().await?;
+        let tx = db.transaction().await?;
+        Self::bind(&tx, account).await?;
+        Self::insert(&tx, rows).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    async fn bind(tx: &tokio_postgres::Transaction<'_>, account: &str) -> Result<(), Error> {
         if account == "100" {
             return Err(Error::Sample);
         }
-        let mut db = self.connect().await?;
-        let tx = db.transaction().await?;
         tx.execute(
             "INSERT INTO profile(account_id) VALUES($1) ON CONFLICT DO NOTHING",
-            &[account],
+            &[&account],
         )
         .await?;
         let current: String = tx
             .query_one("SELECT account_id FROM profile FOR UPDATE", &[])
             .await?
             .get(0);
-        if &current != account {
+        if current != account {
             return Err(Error::Account);
         }
+        Ok(())
+    }
+    async fn insert(tx: &tokio_postgres::Transaction<'_>, rows: &[Post]) -> Result<(), Error> {
         let insert = tx.prepare(
             "INSERT INTO snapshots(media_id,observed_at,published_at,format,title,reach,saves,shares)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(media_id,observed_at) DO UPDATE SET
@@ -126,7 +162,7 @@ impl App {
             )
             .await?;
         }
-        tx.commit().await?;
+
         Ok(())
     }
 }
@@ -154,33 +190,25 @@ async fn dashboard(State(app): State<App>) -> Result<Json<Report>, Error> {
             shares: r.get("shares"),
         })
         .collect();
-    Ok(Json(report(posts, app.meta.is_some(), false)))
+    Ok(Json(report(posts, app.ready().await?, false)))
 }
 async fn import(State(app): State<App>, body: String) -> Result<Json<Report>, Error> {
+    let _guard = app.guard()?;
     app.save(&data::parse(&body)?).await?;
-    dashboard(State(app)).await
-}
-async fn sync(State(app): State<App>) -> Result<Json<Report>, Error> {
-    let lock = app.sync.clone();
-    let _guard = lock.try_lock().map_err(|_| Error::Busy)?;
-    let source = app.meta.as_ref().ok_or(Error::NotConnected)?;
-    let rows = source.fetch().await?;
-    if !rows.is_empty() {
-        app.save(&rows).await?
-    }
     dashboard(State(app)).await
 }
 async fn demo(State(app): State<App>) -> Result<Json<Report>, Error> {
     Ok(Json(report(
         data::parse(EXAMPLE)?,
-        app.meta.is_some(),
+        app.ready().await?,
         true,
     )))
 }
 fn denied(req: &Request<Body>) -> bool {
     let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
     !matches!(header("host"), Some("127.0.0.1:8790" | "localhost:8790"))
-        || matches!(header("sec-fetch-site"), Some("cross-site" | "same-site"))
+        || (matches!(header("sec-fetch-site"), Some("cross-site" | "same-site"))
+            && !(req.method() == Method::GET && matches!(req.uri().path(), oauth::CALLBACK | "/")))
         || (req.method() == Method::POST && header("x-lightdesk") != Some("1"))
 }
 async fn local(req: Request<Body>, next: Next) -> Response {
@@ -188,6 +216,8 @@ async fn local(req: Request<Body>, next: Next) -> Response {
         return StatusCode::FORBIDDEN.into_response();
     }
     let mut res = next.run(req).await;
+    res.headers_mut()
+        .insert("referrer-policy", "no-referrer".parse().unwrap());
     res.headers_mut()
         .insert("cache-control", "no-store".parse().unwrap());
     res.headers_mut()
@@ -228,6 +258,7 @@ async fn main() -> Result<()> {
     let db = database()?;
     let app = App {
         db,
+        oauth: oauth::OAuth::load()?.map(Arc::new),
         meta: meta::Meta::from_env()?.map(Arc::new),
         sync: Arc::default(),
     };
@@ -239,7 +270,7 @@ async fn main() -> Result<()> {
         .route("/api/report", get(dashboard))
         .route("/api/demo", get(demo))
         .route("/api/import", post(import))
-        .route("/api/sync", post(sync))
+        .merge(sync::routes())
         .route(
             "/example.csv",
             get(|| async {
@@ -255,8 +286,9 @@ async fn main() -> Result<()> {
         .fallback_service(ServeDir::new("web/build"))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(middleware::from_fn(local))
-        .with_state(app);
+        .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8790").await?;
+    tokio::spawn(sync::worker(app));
     println!("Lightdesk http://127.0.0.1:8790");
     axum::serve(listener, routes).await?;
     Ok(())
@@ -283,6 +315,23 @@ mod tests {
         r.headers_mut().remove("sec-fetch-site");
         assert!(denied(&r));
     }
+    #[test]
+    fn only_login_and_landing_accept_external_navigation() {
+        for (path, allowed) in [
+            (oauth::CALLBACK, true),
+            ("/", true),
+            ("/api/export", false),
+            ("/api/instagram", false),
+        ] {
+            let request = Request::builder()
+                .uri(path)
+                .header("host", "127.0.0.1:8790")
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(!denied(&request), allowed);
+        }
+    }
     #[tokio::test]
     async fn database_snapshots() {
         if env::var_os("LIGHTDESK_DB_TEST").is_none() {
@@ -294,6 +343,7 @@ mod tests {
         let app = App {
             db,
             meta: None,
+            oauth: None,
             sync: Arc::default(),
         };
         let client = app.connect().await.unwrap();

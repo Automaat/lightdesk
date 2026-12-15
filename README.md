@@ -42,15 +42,39 @@ Download the [CSV template](examples/insights.csv) and replace every example row
 - The report uses the latest observation of each of the 2,000 most recent posts. Sums include available values. The format score is the median of 1,000 × (saves + shares) / reach per post. Posts missing any of these values or with zero reach are excluded from the score.
 - A comparison requires two formats with at least three measured posts each and different top medians. Treat it as a prompt for an experiment. Age, paid distribution and topic can explain differences. Compare similar posts after the same time interval.
 
-## Optional read-only Instagram connection
+## Instagram Login
 
-Follow [Meta's professional account insights guide](https://developers.facebook.com/documentation/instagram-platform/insights) and [media metric reference](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights). Obtain an Instagram Login user token with `instagram_business_basic` and `instagram_business_manage_insights` for an authorized professional account. Keep it out of the browser and repository.
+The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). Lightdesk asks for `instagram_business_basic` and `instagram_business_manage_insights` only. Test app roles and production access separately.
 
-1. Save the numeric Instagram user ID in `~/.config/lightdesk/instagram.id` and the token alone in `~/.config/lightdesk/instagram.token`. Restrict both files to owner read/write. Alternatively provide both `LIGHTDESK_IG_ID` and `LIGHTDESK_IG_TOKEN_FILE` at process startup.
-2. Restart Lightdesk. Choose **Pobierz z Meta**. The server reads up to three pages of ten recent posts, then requests reach, saves and shares per supported item from Graph API v27.0. Stories and ads are skipped when identified.
-3. On an unexpected API failure, no partial batch is committed. Check permissions, account ID, quota and expiry. To disconnect, remove the token from the configuration, revoke it with Meta and restart. Existing observations stay local.
+1. Choose a trusted HTTPS address reachable by the Mac's browser. Forward only GET requests for the exact path `/api/instagram/callback` to the same path on `http://127.0.0.1:8790`. Preserve the query and set the upstream Host to `127.0.0.1:8790`. Disable request logging for that route. Keep the dashboard and all other routes private. The app does not set up a proxy or DNS.
+2. Register the exact HTTPS callback in the Instagram app settings. Store the Instagram App ID, secret and callback in `~/.config/lightdesk/instagram-app.json` on the server. Use mode 700 for the directory and 600 for the file. The following example is synthetic.
 
-Automatic token renewal, account-level history and scheduled polling are tracked in [#4](https://github.com/Automaat/lightdesk/issues/4). The repository tests use a simulated Graph endpoint. Live account verification requires a configured account.
+```json
+{
+  "client_id": "4242",
+  "client_secret": "replace-locally",
+  "redirect_uri": "https://example.invalid/api/instagram/callback"
+}
+```
+
+3. Restart the server. Open **Instagram → Połącz z Instagramem** on the Mac and approve read access. The newest login attempt is valid for ten minutes and can be used once. The server checks identity, account insights and media access before binding the database to the professional account ID returned by `/me`.
+4. Choose **Pobierz z Meta** once or **Pobieraj codziennie** to start a schedule. Confirm the latest measurement and compare reach with Instagram before relying on the data. A successful login alone does not start polling.
+
+The server encrypts the long-lived token with AES-256-GCM and binds it to the account ID. The random key stays in `~/.config/lightdesk/instagram.key` outside PostgreSQL. Protect this key separately from database backups. Losing it requires a new login. Encryption does not protect against a process with access to both. During sync the server renews a valid token in its last week after at least 24 hours of use. Expiry or revoked permissions require reauthorization.
+
+### Manual token
+
+As an alternative, store the numeric Instagram user ID in `~/.config/lightdesk/instagram.id` and a user access token alone in `~/.config/lightdesk/instagram.token`. Set both to mode 600. The environment pair `LIGHTDESK_IG_ID` and `LIGHTDESK_IG_TOKEN_FILE` overrides those files. Restart after changing them. Rotation of manually supplied tokens is your responsibility. A stored login takes precedence.
+
+### Measurements and controls
+
+- The worker checks for due work once per minute while the server is running. It resumes overdue jobs after a restart. Successful recent syncs move the next scheduled measurement forward by one day. Manual imports, sync and account changes share one lock.
+- Each recent sync reads up to three pages of ten posts through Graph API v27.0. It records follower count and upserts up to 28 days of daily reach using Meta's period end. Stories and ads are skipped when identified. Missing metrics stay unknown.
+- **Pobierz starsze posty** advances the saved cursor by up to three more pages per click. Older posts are measured now. This does not reconstruct past post metrics. The cursor and measurements commit together. Historical pages do not postpone the daily job.
+- Temporary errors retry on the schedule after five minutes, doubling up to six hours. Quota errors pause syncs for the numeric Retry-After interval between one minute and seven days, defaulting to an hour. Access failures stop the schedule. Reconnect and enable it again.
+- **Odłącz konto** stops local access and removes the encrypted token. Revoke the grant separately on Instagram. User-managed token files remain disabled until explicitly reconnected. Remove those files yourself when no longer needed.
+- **Pobierz historię JSON** exports all post observations, follower history and daily reach. **Usuń lokalną historię** clears the database history, binding, schedule and stored token after confirmation. It leaves local configuration, downloaded exports, backups and Instagram itself untouched.
+- Tests use a simulated Graph endpoint and a separate PostgreSQL schema. A real login requires a configured app, callback and account.
 
 ## Development
 

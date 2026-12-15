@@ -19,3 +19,8 @@ web/build/
 /data/
 *.sql.gz
 *.dump
+
+instagram-app.json
+instagram.key
+instagram.id
+lightdesk-history*.json

@@ -5,15 +5,55 @@ use reqwest::{Client, redirect::Policy};
 use serde_json::Value;
 use std::{env, fs, time::Duration};
 
+#[derive(Clone)]
 pub struct Meta {
     host: String,
-    account: String,
-    token: String,
+    pub account: String,
+    pub token: String,
     client: Client,
 }
 
-fn id(s: &str) -> bool {
+pub fn id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn client() -> Result<Client> {
+    Ok(Client::builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(12))
+        .build()?)
+}
+
+fn parse_time(time: &str) -> Result<DateTime<Utc>, Error> {
+    DateTime::parse_from_rfc3339(time)
+        .or_else(|_| DateTime::parse_from_str(time, "%Y-%m-%dT%H:%M:%S%z"))
+        .map(|t| t.with_timezone(&Utc))
+        .map_err(|_| Error::Meta)
+}
+
+pub async fn response(req: reqwest::RequestBuilder) -> Result<Value, Error> {
+    let res = req.send().await.map_err(|_| Error::Temporary)?;
+    let status = res.status();
+    let wait = res
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok());
+    let v = res.json::<Value>().await.unwrap_or(Value::Null);
+    let code = v["error"]["code"].as_i64();
+    if status == 429 || matches!(code, Some(4 | 17 | 32 | 613 | 80001 | 80002 | 80006)) {
+        return Err(Error::Quota(wait.unwrap_or(3600).clamp(60, 604800)));
+    }
+    if status == 401 || status == 403 || matches!(code, Some(10 | 190 | 200)) {
+        return Err(Error::Access);
+    }
+    if status.is_server_error() || v["error"]["is_transient"] == true {
+        return Err(Error::Temporary);
+    }
+    if !status.is_success() || !v.is_object() || !v["error"].is_null() {
+        return Err(Error::Meta);
+    }
+    Ok(v)
 }
 
 impl Meta {
@@ -35,47 +75,123 @@ impl Meta {
             (Some(account), Some(path)) => (account, path),
             _ => anyhow::bail!("set both LIGHTDESK_IG_ID and LIGHTDESK_IG_TOKEN_FILE"),
         };
-        let token = fs::read_to_string(path)?.trim().to_owned();
+        let token = crate::oauth::private_file(std::path::Path::new(&path))?
+            .trim()
+            .to_owned();
         ensure!(
             id(&account) && !token.is_empty() && !token.contains(char::is_whitespace),
             "invalid Meta configuration"
         );
-        Ok(Some(Self {
+        Ok(Some(Self::new(
             account,
             token,
-            host: "https://graph.instagram.com/v27.0".into(),
-            client: Client::builder()
-                .redirect(Policy::none())
-                .timeout(Duration::from_secs(12))
-                .build()?,
-        }))
+            "https://graph.instagram.com",
+            client()?,
+        )))
+    }
+
+    pub fn new(account: String, token: String, graph: &str, client: Client) -> Self {
+        Self {
+            account,
+            token,
+            host: format!("{graph}/v27.0"),
+            client,
+        }
+    }
+
+    pub async fn identity(&mut self) -> Result<Option<i64>, Error> {
+        let v = response(
+            self.client
+                .get(format!("{}/me", self.host))
+                .query(&[("fields", "user_id,followers_count")])
+                .bearer_auth(&self.token),
+        )
+        .await?;
+        let key = v["user_id"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| v["user_id"].as_u64().map(|id| id.to_string()))
+            .filter(|s| id(s))
+            .ok_or(Error::Meta)?;
+        if !self.account.is_empty() && key != self.account {
+            return Err(Error::Account);
+        }
+        self.account = key;
+        if v["followers_count"].is_null() {
+            return Ok(None);
+        }
+        Ok(Some(
+            v["followers_count"]
+                .as_i64()
+                .filter(|v| *v >= 0)
+                .ok_or(Error::Meta)?,
+        ))
+    }
+
+    pub async fn daily(&self, days: i64) -> Result<Vec<(DateTime<Utc>, i64)>, Error> {
+        let now = Utc::now();
+        let since = (now - chrono::Duration::days(days)).timestamp().to_string();
+        let until = now.timestamp().to_string();
+        let v = self
+            .get(
+                &self.account,
+                "insights",
+                &[
+                    ("metric", "reach"),
+                    ("period", "day"),
+                    ("metric_type", "time_series"),
+                    ("since", &since),
+                    ("until", &until),
+                ],
+            )
+            .await?;
+        let mut result = Vec::new();
+        for entry in v["data"].as_array().ok_or(Error::Meta)? {
+            if entry["name"] != "reach" {
+                continue;
+            }
+            for day in entry["values"].as_array().ok_or(Error::Meta)? {
+                let end = parse_time(day["end_time"].as_str().ok_or(Error::Meta)?)?;
+                let count = day["value"]
+                    .as_i64()
+                    .filter(|v| *v >= 0)
+                    .ok_or(Error::Meta)?;
+                result.push((end, count));
+            }
+        }
+        Ok(result)
+    }
+
+    pub async fn check_access(&self) -> Result<(), Error> {
+        self.daily(2).await?;
+        self.get(&self.account, "media", &[("limit", "1"), ("fields", "id")])
+            .await?;
+        Ok(())
     }
 
     async fn get(&self, object: &str, edge: &str, params: &[(&str, &str)]) -> Result<Value, Error> {
         if !id(object) {
             return Err(Error::Meta);
         }
-        let response = self
-            .client
-            .get(format!("{}/{object}/{edge}", self.host))
-            .query(params)
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .map_err(|_| Error::Meta)?;
-        if !response.status().is_success() {
-            return Err(Error::Meta);
-        }
-        let value: Value = response.json().await.map_err(|_| Error::Meta)?;
+        let value = response(
+            self.client
+                .get(format!("{}/{object}/{edge}", self.host))
+                .query(params)
+                .bearer_auth(&self.token),
+        )
+        .await?;
         if !value["data"].is_array() || !value["error"].is_null() {
             return Err(Error::Meta);
         }
         Ok(value)
     }
 
-    pub async fn fetch(&self) -> Result<Vec<Post>, Error> {
+    pub async fn fetch(
+        &self,
+        mut cursor: Option<String>,
+    ) -> Result<(Vec<Post>, Option<String>), Error> {
         let mut rows = Vec::new();
-        let mut cursor = None;
+
         let observed_at = Utc::now();
         for _ in 0..3 {
             let mut query = vec![
@@ -91,7 +207,7 @@ impl Meta {
             let page = self.get(&self.account, "media", &query).await?;
             for item in page["data"].as_array().ok_or(Error::Meta)? {
                 if rows.len() == 30 {
-                    return Ok(rows);
+                    return Err(Error::Meta);
                 }
                 let media_id = item["id"].as_str().ok_or(Error::Meta)?;
                 let format = match (
@@ -106,10 +222,7 @@ impl Meta {
                     _ => continue,
                 };
                 let time = item["timestamp"].as_str().ok_or(Error::Meta)?;
-                let published_at = DateTime::parse_from_rfc3339(time)
-                    .or_else(|_| DateTime::parse_from_str(time, "%Y-%m-%dT%H:%M:%S%z"))
-                    .map_err(|_| Error::Meta)?
-                    .with_timezone(&Utc);
+                let published_at = parse_time(time)?;
                 let caption = item["caption"]
                     .as_str()
                     .unwrap_or("")
@@ -144,16 +257,25 @@ impl Meta {
             }
             // Never follow a server-supplied URL with the access token.
             if page["paging"]["next"].as_str().is_none() {
+                cursor = None;
                 break;
             }
+            let previous = cursor.take();
             cursor = Some(
                 page["paging"]["cursors"]["after"]
                     .as_str()
                     .ok_or(Error::Meta)?
                     .to_owned(),
             );
+            if cursor == previous
+                || cursor
+                    .as_ref()
+                    .is_none_or(|v| v.is_empty() || v.len() > 4096)
+            {
+                return Err(Error::Meta);
+            }
         }
-        Ok(rows)
+        Ok((rows, cursor))
     }
 }
 
@@ -185,7 +307,8 @@ mod tests {
             account: "42".into(),
             token: "example".into(),
         };
-        let rows = m.fetch().await.unwrap();
+        let (rows, cursor) = m.fetch(None).await.unwrap();
+        assert!(cursor.is_none());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].format, "reel");
         assert_eq!(rows[0].title, "Sea Birds");

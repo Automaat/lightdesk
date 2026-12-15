@@ -318,3 +318,23 @@ summary {
     font-size: 14px;
   }
 }
+
+.connection {
+  max-width: none;
+  margin: 0 0 18px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: #e7eee8;
+  font-size: 14px;
+}
+.connection .buttons {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  margin-top: 15px;
+}
+.connection button {
+  background: #fffefa;
+}
+.connection .danger {
+  color: #8b311d;
+}
