@@ -24,6 +24,84 @@
     posts: Post[];
     groups: Group[];
   };
+  type Account = {
+    can_login: boolean;
+    manual: boolean;
+    stored: boolean;
+    connected: boolean;
+    scheduled: boolean;
+    has_data: boolean;
+    older: boolean;
+    last_success: string | null;
+    next_run: string | null;
+    retry_at: string | null;
+    expires: string | null;
+    followers: number | null;
+    reach: number | null;
+    period_end: string | null;
+    problem: string | null;
+  };
+  let account = $state<Account>();
+  let expanded = $state(false);
+  const stamp = (time: string) =>
+    new Date(time).toLocaleString("pl-PL", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  const problems: Record<string, string> = {
+    quota: "Meta ograniczyła liczbę zapytań.",
+    access: "Sprawdź połączenie z Instagramem i uprawnienia.",
+    temporary: "Ostatnia próba nie powiodła się.",
+    invalid: "Meta zwróciła nieoczekiwane dane.",
+  };
+  async function refreshAccount() {
+    const res = await fetch("/api/instagram");
+    if (!res.ok) throw Error("Nie udało się odczytać ustawień konta.");
+    account = await res.json();
+    if (account?.problem) expanded = true;
+  }
+  async function configure(action: string, body = "") {
+    if (
+      action === "erase" &&
+      !confirm(
+        "Usunąć całą lokalną historię, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+      )
+    )
+      return;
+    if (
+      action === "disconnect" &&
+      !confirm(
+        "Odłączyć konto i zatrzymać synchronizację? Historia zostanie na Macu. Dostęp aplikacji możesz cofnąć na Instagramie.",
+      )
+    )
+      return;
+    busy = true;
+    message = error = "";
+    try {
+      const response = await fetch(
+        action === "erase" ? "/api/erase" : "/api/instagram/" + action,
+        { method: "POST", headers: { "X-Lightdesk": "1" }, body },
+      );
+      if (!response.ok) throw Error(await response.text());
+      if (action === "start") {
+        window.location.assign(await response.json());
+        return;
+      }
+      account = await response.json();
+      await request("report");
+      if (!error)
+        message =
+          action === "erase"
+            ? "Usunięto lokalną historię."
+            : action === "disconnect"
+              ? "Odłączono konto."
+              : "Zapisano ustawienia.";
+    } catch (e) {
+      error = e instanceof Error ? e.message : "Błąd połączenia.";
+    } finally {
+      busy = false;
+    }
+  }
   const names: Record<string, string> = {
     image: "Zdjęcia",
     carousel: "Karuzele",
@@ -73,9 +151,9 @@
     const values = items.flatMap((p) => (p[key] === null ? [] : [p[key]]));
     return values.length ? values.reduce((a, b) => a + b, 0) : null;
   }
-  async function request(path: string, body?: string) {
+  async function request(path: string, body?: string, background = false) {
     busy = true;
-    error = message = "";
+    if (!background) error = message = "";
     try {
       const res = await fetch(
         "/api/" + path,
@@ -90,6 +168,7 @@
               body,
             },
       );
+      await refreshAccount();
       if (!res.ok)
         throw Error(
           res.status === 413
@@ -97,15 +176,20 @@
             : (await res.text()) || "Nie udało się odczytać danych.",
         );
       const data: Report = await res.json();
-      if (path === "report" && !data.posts.length && !report) {
+      if (
+        path === "report" &&
+        !data.posts.length &&
+        !account?.has_data &&
+        !account?.connected
+      ) {
         const demo = await fetch("/api/demo");
         if (!demo.ok) throw Error("Nie udało się pobrać przykładu.");
         report = await demo.json();
       } else report = data;
-      filter = "";
+      if (!background) filter = "";
       if (body !== undefined)
         message =
-          path === "sync"
+          path === "sync" || path === "backfill"
             ? "Synchronizacja zakończona."
             : "Import zakończony. Zapisano pomiary na tym komputerze.";
     } catch (e) {
@@ -129,7 +213,23 @@
     }
   }
   onMount(() => {
-    void request("report");
+    const result = new URLSearchParams(location.search).get("instagram");
+    if (result) history.replaceState(null, "", "/");
+    void request("report").then(() => {
+      if (result) expanded = true;
+      if (result === "connected" && account?.connected)
+        message = "Połączono. Pobierz dane lub włącz codzienne pomiary.";
+      if (result === "account")
+        error = "Wybrano inne konto niż w lokalnej historii.";
+      if (result === "failed")
+        error =
+          "Nie udało się połączyć. Sprawdź uprawnienia i ponów logowanie.";
+    });
+    const timer = setInterval(() => {
+      if (!busy && !document.hidden && account?.scheduled)
+        void request("report", undefined, true);
+    }, 60000);
+    return () => clearInterval(timer);
   });
 </script>
 
@@ -158,7 +258,7 @@
       <h1>Twoje publikacje</h1>
     </div>
     <div class="buttons">
-      {#if report?.meta_ready}<button
+      {#if account?.connected}<button
           disabled={busy}
           onclick={() => request("sync", "")}>Pobierz z Meta</button
         >{/if}
@@ -180,6 +280,96 @@
     </p>{/if}
   {#if message}<p role="status">{message}</p>{/if}
   {#if report}
+    {#if account}
+      <details class="connection" bind:open={expanded}>
+        <summary
+          >Instagram · {account.connected
+            ? "Połączono"
+            : "Ustawienia konta"}{account.scheduled
+            ? " · Codziennie"
+            : ""}{account.last_success
+            ? " · Ostatnio " + stamp(account.last_success)
+            : ""}</summary
+        >
+        {#if account.connected}
+          <p>
+            Odczyt do 30 najnowszych publikacji i zasięgu z 28 dni. Po włączeniu
+            harmonogramu pierwszy pomiar nastąpi w ciągu minuty, następne co
+            dobę.
+          </p>
+          {#if account.followers !== null || account.period_end}
+            <p>
+              <strong>{format(account.followers)}</strong> obserwujących
+              {#if account.period_end}
+                · Zasięg dzienny <strong>{format(account.reach)}</strong>
+                (koniec okresu {stamp(account.period_end)}){/if}
+            </p>{/if}
+          {#if account.next_run}<p>
+              Następny pomiar {stamp(account.next_run)}
+            </p>{/if}
+          {#if account.expires}<p>
+              Ważność dostępu do {stamp(account.expires)}. Odnowienie przy
+              pobieraniu w ostatnim tygodniu ważności.
+            </p>{/if}
+        {:else if !account.can_login && !account.manual}
+          <p>
+            Aby połączyć konto profesjonalne, <a
+              href="https://github.com/Automaat/lightdesk#instagram-login"
+              target="_blank"
+              rel="noreferrer">skonfiguruj aplikację Meta na Macu</a
+            >. Możesz też użyć pliku CSV lub JSON.
+          </p>
+        {/if}
+        {#if account.problem}<p class="error">
+            {problems[account.problem]}
+            {account.retry_at
+              ? "Kolejna próba możliwa od " + stamp(account.retry_at)
+              : ""}
+          </p>{/if}
+        <div class="buttons">
+          {#if account.can_login}<button
+              disabled={busy}
+              onclick={() => configure("start")}
+              >{account.connected
+                ? "Połącz ponownie"
+                : "Połącz z Instagramem"}</button
+            >{/if}
+          {#if !account.connected && !account.stored && account.manual}<button
+              disabled={busy}
+              onclick={() => configure("manual")}
+              >Przywróć dostęp z pliku</button
+            >{/if}
+          {#if account.connected}
+            <button
+              disabled={busy}
+              onclick={() =>
+                configure("schedule", account?.scheduled ? "off" : "on")}
+              >{account.scheduled
+                ? "Wstrzymaj harmonogram"
+                : "Pobieraj codziennie"}</button
+            >
+            {#if account.older}<button
+                disabled={busy}
+                onclick={() => request("backfill", "")}
+                >Pobierz starsze posty</button
+              >{/if}
+          {/if}
+          {#if account.connected || account.stored}<button
+              disabled={busy}
+              onclick={() => configure("disconnect")}>Odłącz konto</button
+            >{/if}
+          {#if account.has_data}
+            <a href="/api/export" download>Pobierz historię JSON ↓</a>
+            <button
+              class="danger"
+              disabled={busy}
+              onclick={() => configure("erase", "ERASE")}
+              >Usuń lokalną historię</button
+            >
+          {/if}
+        </div>
+      </details>
+    {/if}
     {#if report.sample}
       <div class="banner">
         <span
