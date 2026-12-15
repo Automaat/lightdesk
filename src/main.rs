@@ -1,3 +1,4 @@
+mod archive;
 mod audit;
 mod data;
 mod meta;
@@ -38,6 +39,9 @@ enum Error {
     History,
     Confirm,
     Week,
+    Offline,
+    Archive,
+    Stale,
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
@@ -59,6 +63,18 @@ impl IntoResponse for Error {
                 "Meta chwilowo nie odpowiada. Spróbuj później.",
             ),
             Self::History => (StatusCode::CONFLICT, "Brak kolejnej strony historii."),
+            Self::Offline => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Nie udało się odczytać wyjazdu. Zachowano ostatni stan archiwum.",
+            ),
+            Self::Archive => (
+                StatusCode::BAD_REQUEST,
+                "Sprawdź wyjazd, identyfikator i rodzaj powiązania.",
+            ),
+            Self::Stale => (
+                StatusCode::CONFLICT,
+                "Stan archiwum uległ zmianie. Odśwież wyjazd i sprawdź wersję materiału.",
+            ),
             Self::Week => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Wybierz poniedziałek zakończonego tygodnia z pełnym oknem pomiaru.",
@@ -307,6 +323,7 @@ async fn main() -> Result<()> {
         .route("/api/demo", get(demo))
         .route("/api/import", post(import))
         .merge(sync::routes())
+        .merge(archive::routes(archive::Config::load()?))
         .route(
             "/example.csv",
             get(|| async {

@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import "./desk.css";
   import Weekly from "./Weekly.svelte";
-  let weekly = $state(false);
+  import Archive from "./Archive.svelte";
+  let view = $state("overview");
 
   type Post = {
     media_id: string;
@@ -66,7 +67,7 @@
     if (
       action === "erase" &&
       !confirm(
-        "Usunąć całą lokalną historię, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+        "Usunąć całą lokalną historię, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
       )
     )
       return;
@@ -89,6 +90,7 @@
         window.location.assign(await response.json());
         return;
       }
+      if (action === "erase") view = "overview";
       account = await response.json();
       await request("report");
       if (!error)
@@ -247,8 +249,12 @@
 <main class="wrap">
   <div class="bar hero">
     <div>
-      <small>Instagram &nbsp; / &nbsp; Analityka</small>
-      <h1>Twoje publikacje</h1>
+      <small
+        >{view === "archive"
+          ? "Cinebase / Materiały"
+          : "Instagram / Analityka"}</small
+      >
+      <h1>{view === "archive" ? "Archiwum" : "Twoje publikacje"}</h1>
     </div>
     <div class="buttons">
       {#if account?.connected}<button
@@ -363,7 +369,7 @@
         </div>
       </details>
     {/if}
-    {#if report.sample}
+    {#if report.sample && view !== "archive"}
       <div class="banner">
         <span
           ><strong>Tryb demonstracyjny.</strong> To przykładowe publikacje. Zaimportuj
@@ -372,14 +378,21 @@
       </div>
     {/if}
     <nav class="tabs" aria-label="Widok analityki">
-      <button aria-pressed={!weekly} onclick={() => (weekly = false)}
-        >Przegląd</button
+      <button
+        aria-pressed={view === "overview"}
+        onclick={() => (view = "overview")}>Przegląd</button
       >
-      <button aria-pressed={weekly} onclick={() => (weekly = true)}
+      <button aria-pressed={view === "weekly"} onclick={() => (view = "weekly")}
         >Raport tygodniowy</button
       >
+      <button
+        aria-pressed={view === "archive"}
+        onclick={() => (view = "archive")}>Archiwum</button
+      >
     </nav>
-    {#if weekly}
+    {#if view === "archive"}
+      <Archive posts={report.sample ? [] : items} />
+    {:else if view === "weekly"}
       {#key report.sample}
         <Weekly sample={report.sample} revision={report} />
       {/key}
@@ -424,7 +437,9 @@
             raporcie porównasz posty w tym samym wieku, osobno dla każdego
             rodzaju dystrybucji.
           </p>
-          <button onclick={() => (weekly = true)}>Porównaj publikacje →</button>
+          <button onclick={() => (view = "weekly")}
+            >Porównaj publikacje →</button
+          >
         </section>
       </div>
       <section class="list">
@@ -471,7 +486,7 @@
     {:else}<h2>Brak publikacji</h2>
       <button onclick={() => request("demo")}>Pokaż przykład</button>{/if}
     <details>
-      <summary>Jak dodać swoje dane?</summary>
+      <summary>Jak dodać statystyki?</summary>
       <p>
         <a href="/example.csv" download>Pobierz wzór</a> i zamień wszystkie wiersze
         na własne pomiary. Użyj numerycznych identyfikatorów konta i publikacji z

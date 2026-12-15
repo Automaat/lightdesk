@@ -50,3 +50,40 @@ ALTER TABLE snapshots
   ADD COLUMN IF NOT EXISTS subject text,
   ADD COLUMN IF NOT EXISTS hook text;
 CREATE INDEX IF NOT EXISTS snapshots_published ON snapshots(published_at);
+
+CREATE TABLE IF NOT EXISTS archive_sync (
+  library text NOT NULL,
+  trip bigint NOT NULL,
+  refreshed timestamptz,
+  offline boolean NOT NULL DEFAULT true,
+  PRIMARY KEY(library,trip)
+);
+CREATE TABLE IF NOT EXISTS archive_assets (
+  library text NOT NULL,
+  trip bigint NOT NULL,
+  asset bigint NOT NULL,
+  revision text NOT NULL,
+  kind text NOT NULL,
+  captured bigint,
+  duration_ms bigint NOT NULL,
+  event_id bigint,
+  labels text[] NOT NULL,
+  edits text[] NOT NULL,
+  preview bytea,
+  present boolean NOT NULL DEFAULT true,
+  rights text NOT NULL DEFAULT 'unknown' CHECK (rights IN ('unknown','allowed','blocked')),
+  changed boolean NOT NULL DEFAULT false,
+  PRIMARY KEY(library,asset),
+  FOREIGN KEY(library,trip) REFERENCES archive_sync ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS archive_trip ON archive_assets(library,trip);
+CREATE TABLE IF NOT EXISTS archive_links (
+  library text NOT NULL,
+  asset bigint NOT NULL,
+  revision text NOT NULL,
+  kind text NOT NULL CHECK(kind IN ('publication','portfolio')),
+  target text NOT NULL,
+  state text NOT NULL CHECK(state IN ('suggested','confirmed','rejected')),
+  PRIMARY KEY(library,asset,revision,kind,target),
+  FOREIGN KEY(library,asset) REFERENCES archive_assets ON DELETE CASCADE
+);
