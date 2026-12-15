@@ -1,0 +1,22 @@
+{
+  "name": "lightdesk-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "fmt": "prettier --write src",
+    "lint": "prettier --check src"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.5.3",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "prettier": "^3",
+    "prettier-plugin-svelte": "^3",
+    "svelte": "5.61",
+    "svelte-check": "^4",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.4"
+  }
+}

@@ -1,0 +1,20 @@
+name: lightdesk
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lightdesk
+      POSTGRES_DB: lightdesk
+      POSTGRES_PASSWORD: ${LIGHTDESK_DB_PASSWORD:?Run mise run setup first}
+    ports:
+      - "127.0.0.1:55439:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "lightdesk"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+volumes:
+  pgdata:
