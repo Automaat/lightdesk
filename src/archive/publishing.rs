@@ -1,4 +1,5 @@
 pub(super) mod artifacts;
+pub(super) mod channels;
 #[cfg(test)]
 pub(super) mod tests;
 mod worker;
@@ -15,6 +16,8 @@ pub(crate) use worker::worker;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
+        .route("/api/channels/example.zip", get(channels::example))
+        .route("/api/plan/{week}/channels", post(channels::handle))
         .route("/api/publications", get(list).post(control))
         .route("/api/plan/{week}/queue", post(enqueue))
 }

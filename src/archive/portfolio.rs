@@ -81,7 +81,7 @@ enum Change {
     },
 }
 
-fn public_url(raw: &str) -> Result<Url, Error> {
+pub(super) fn public_url(raw: &str) -> Result<Url, Error> {
     let url = Url::parse(raw).map_err(|_| Error::Portfolio)?;
     let domain = url.domain().ok_or(Error::Portfolio)?;
     if raw.len() > 512

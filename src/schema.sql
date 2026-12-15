@@ -162,6 +162,18 @@ CREATE TABLE IF NOT EXISTS post_reviews (
   CHECK((decision='approve') = (slot_time IS NOT NULL))
 );
 
+CREATE TABLE IF NOT EXISTS channel_exports (
+    library text NOT NULL,
+    monday date NOT NULL,
+    day smallint NOT NULL,
+    channel text NOT NULL CHECK(channel IN ('youtube','tiktok','pinterest','newsletter')),
+    revision bigint NOT NULL DEFAULT 1,
+    receipt text NOT NULL,
+    exported_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (library,monday,day,channel),
+    FOREIGN KEY (library,monday,day) REFERENCES post_reviews ON DELETE CASCADE
+);
+
 ALTER TABLE instagram ADD COLUMN IF NOT EXISTS publishing_paused boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS publication_jobs (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

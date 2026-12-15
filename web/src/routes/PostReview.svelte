@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Channels from "./Channels.svelte";
   import { onMount, tick } from "svelte";
   import { phases, type Publications } from "./publications.svelte";
   const labels = {
@@ -379,6 +380,15 @@
               >
             </div>
           </details>
+          {#key item.expected}
+            <Channels
+              {week}
+              {base}
+              expected={item.expected}
+              text={item.text}
+              feed={item.channel === "feed"}
+            />
+          {/key}
           {#each entries as job}
             <p role="status">
               {job.live ? "Instagram" : "Symulacja"} · {phases[job.phase]}
