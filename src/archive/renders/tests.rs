@@ -313,6 +313,12 @@ async fn database_snapshots_renders() {
             .get::<_, i64>(0),
         0
     );
+    assert!(
+        db.query("SELECT * FROM channel_exports", &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
         .await
         .unwrap();
@@ -444,6 +450,9 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
         .unwrap();
     assert_eq!(card().await["state"], "changed");
     let saved = approve().await;
+    let channel_url = review.replace("/review", "/channels");
+    let previous =
+        super::super::publishing::channels::tests::export(&http, &channel_url, &db, &saved).await;
     super::super::publishing::tests::dry_run(app, cfg, week, &saved).await;
     let mut edited = body.clone();
     edited["expected"] = read().await["version"].clone();
@@ -458,6 +467,16 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
         .unwrap();
     assert_eq!(card().await["state"], "changed");
     assert_eq!(decide(&saved, "approve", at).await.unwrap().status(), 409);
+    assert_eq!(
+        http.post(&channel_url)
+            .header("X-Lightdesk", "1")
+            .json(&previous)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
     let chosen = approve().await;
     super::super::publishing::tests::queue(app, cfg, week, &chosen).await;
     let config = Config {

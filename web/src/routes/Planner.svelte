@@ -483,6 +483,17 @@
   {:else if !error}<p>
       Połącz wyjazd w zakładce Archiwum, aby przygotować plan.
     </p>{/if}
+  <details class="settings">
+    <summary>Jak wyeksportować post na inne kanały?</summary>
+    <p>
+      W przeglądzie zatwierdzonego tygodnia zaakceptuj post, a następnie wybierz
+      „Eksport na inne kanały”. Przygotujesz osobne paczki na YouTube Shorts,
+      TikToka, Pinterest i do newslettera.
+    </p>
+    <a href="/api/channels/example.zip" download="lightdesk-newsletter-demo.zip"
+      >Pobierz przykładowy newsletter · ZIP z fikcyjnymi danymi</a
+    >
+  </details>
 </section>
 
 <dialog bind:this={picker} aria-label="Wybór zamiennika">

@@ -61,6 +61,7 @@ enum Error {
     TestChanged,
     Decision,
     Publication,
+    Channel,
     Provider,
     Stale,
 }
@@ -91,6 +92,10 @@ impl IntoResponse for Error {
             Self::Plan => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź tydzień, ustawienia planu i dostępność materiałów.",
+            ),
+            Self::Channel => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź kanał, kadr, tekst, źródło i zgody. Przygotuj podgląd ponownie.",
             ),
             Self::Publication => (
                 StatusCode::UNPROCESSABLE_ENTITY,

@@ -4,16 +4,31 @@ use std::{collections::BTreeMap, io::Write, process::Command};
 
 pub(super) type Files = Vec<(String, Vec<u8>)>;
 
-pub(super) async fn collect(db: &tokio_postgres::Client, item: &Approved) -> Result<Files, Error> {
+pub(super) async fn verified(
+    db: &tokio_postgres::Client,
+    item: &Approved,
+) -> Result<BTreeMap<String, Vec<u8>>, Error> {
     let sql =
         "SELECT v.job,f.name,f.bytes FROM creative_versions v JOIN creative_files f USING(version)
         WHERE v.version=$1 AND v.chosen";
     let rows = db.query(sql, &[&item.creative]).await?;
     let key = rows.first().ok_or(Error::PlanChanged)?.get::<_, String>(0);
-    let mut files = rows
+    let files = rows
         .into_iter()
         .map(|r| (r.get::<_, String>(1), r.get::<_, Vec<u8>>(2)))
         .collect::<BTreeMap<_, _>>();
+    let version = item.creative.clone();
+    tokio::task::spawn_blocking(move || {
+        if renders::version_id(&key, &files) != version {
+            return Err(Error::PlanChanged);
+        }
+        Ok(files)
+    })
+    .await
+    .map_err(|_| Error::Publication)?
+}
+
+pub(super) async fn collect(db: &tokio_postgres::Client, item: &Approved) -> Result<Files, Error> {
     let caption = item.caption();
     if caption.chars().count() > 2200
         || caption.matches('#').count() > 30
@@ -29,11 +44,8 @@ pub(super) async fn collect(db: &tokio_postgres::Client, item: &Approved) -> Res
         "stories" => vec!["preview.mp4".into()],
         _ => return Err(Error::Publication),
     };
-    let version = item.creative.clone();
+    let mut files = verified(db, item).await?;
     tokio::task::spawn_blocking(move || {
-        if renders::version_id(&key, &files) != version {
-            return Err(Error::PlanChanged);
-        }
         let mut selected = vec![];
         for name in names {
             let bytes = files.remove(&name).ok_or(Error::Publication)?;

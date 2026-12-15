@@ -247,6 +247,57 @@ Open **Plan tygodnia → Przegląd postów** on an approved week. Use **Bieżąc
 - POST to that path with `X-Lightdesk: 1`, the zero-based `day`, `expected` and `action` (`defer`, `reject`, `reset` or `approve`). Only approval takes `at`, an RFC 3339 timestamp with an explicit offset and zero seconds. Reserve decisions for the photographer.
 - The server binds each approval to the plan, selected render and its ordered artifacts, language, saved text revision, account, channel and exact time. A stale token returns 409. Consumers must revalidate the current decision before use. A stored decision alone is insufficient. Disconnecting clears approvals. Trip and account erasure remove the corresponding decisions.
 
+## Channel exports
+
+Try **Plan tygodnia → Jak wyeksportować post na inne kanały?** to download a synthetic newsletter ZIP (`GET /api/channels/example.zip`). It works without a library or account.
+
+1. In a local profile, approve the plan, render, copy and post in **Przegląd postów**. Instagram publication is optional.
+2. Open **Eksport na inne kanały** on the approved card. Pick one channel. Enter a private label for the channel, board or list (no addresses), title or subject, copy, credit and image description. Optionally select a portfolio destination.
+3. Choose a feed slide or use the video cover. Adjust the still crop and inspect the preview. The silent video reuses the approved Cinebase render, including the whole slideshow for a carousel. Change video framing in Cinebase and review the new render first.
+4. Check rights, credits and disclosures for this use. Confirm the export separately for each channel. Newsletter export also requires confirmation that the audience subscribed. This creates a local ZIP. It never schedules a post, uploads media or sends mail.
+
+| Channel | Media in ZIP | Local title / body limits in characters |
+| --- | --- | --- |
+| YouTube Shorts | 9:16 MP4 and companion 9:16 JPEG | 100 / 4500 |
+| TikTok | 9:16 MP4 and companion 9:16 JPEG | 90 / 1700 |
+| Pinterest | One 2:3 JPEG | 100 / 360 |
+| Newsletter | 16:9 JPEG and HTML referencing the local image | 120 / 8000 |
+
+Every package includes `manifest.json` with dimensions and media SHA-256 hashes, `post.txt` with title, copy and credit, `alt.txt` and `image.jpg`. Video packages include `video.mp4`. Check cover selection and final copy in the destination app. Optional `link.txt` uses the destination URL with channel-specific `utm_source` and `utm_medium=social` or `email`. It omits Instagram campaign attribution. For `newsletter.html`, host the image, update its reference, and configure the sender, footer and unsubscribe controls in the mail provider.
+
+### Local channel API
+
+POST JSON to `/api/plan/{monday}/channels` with `X-Lightdesk: 1`. Use the current approved card token, a one-based slide (1 for video sources), focus from 0 to 100 along the crop axis, and either a portfolio destination key or null.
+
+```json
+{
+  "action": "preview",
+  "variant": {
+    "expected": "<approved card token>",
+    "channel": "pinterest",
+    "target": "Coastal board",
+    "title": "Winter light",
+    "body": "A quiet morning",
+    "credit": "Studio",
+    "alt": "Blue boat",
+    "slide": 1,
+    "focus": 50,
+    "destination": null
+  }
+}
+```
+
+Preview returns `manifest`, a base64 JPEG in `image` and a `proof`. After review, submit the same variant with `action` set to `export`, the proof and both `rights` and `consent` set to true. Set `subscribers` to true for newsletters and false for all other channels. Review again after any changes or a successful export on that channel. A stale proof returns 409. Each channel has an independent revision. The server stores its latest receipt hash and time with the reviewed post. Variant drafts stay in the page. The private target field is excluded from the ZIP. Removing a post does not erase downloaded copies.
+
+### Connector decisions
+
+Reviewed on 2026-12-15. All four workflows currently end at download. Each future connector needs its own authorization and a separate confirmation before any external write.
+
+- [YouTube uploads](https://developers.google.com/youtube/data/reference/rest/v3/videos/insert) require an authenticated channel and a grant such as `youtube.upload`. Start with explicit private visibility and check [Shorts eligibility](https://support.google.com/youtube/answer/15424877?hl=en) before upload.
+- [Pinterest Pin creation](https://developers.pinterest.com/docs/work-with-organic-content-and-users/create-boards-and-pins/) requires original content, a selected board and media source. Treat `POST /v5/pins` with `pins:write` as publication under the [Pinterest API contract](https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml).
+- Keep TikTok manual. Its [sharing guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines) exclude personal or team account upload utilities from Direct Post. [Direct Post](https://developers.tiktok.com/docs/en/content-posting-api-get-started) also requires app approval, a creator grant and creator controls.
+- No newsletter provider is selected. Mailchimp illustrates the separation between [creating a campaign](https://mailchimp.com/developer/marketing/api/campaigns/create), [setting content](https://mailchimp.com/developer/marketing/api/campaigns/upsert-content) and [sending](https://mailchimp.com/developer/marketing/api/campaigns/create-action-send). Keep audience selection and sending under separate operator approval.
+
 ## Instagram Login
 
 The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). By default Lightdesk asks only for `instagram_business_basic` and `instagram_business_manage_insights`. Test app roles and production access separately.
