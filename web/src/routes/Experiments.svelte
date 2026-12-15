@@ -72,7 +72,7 @@
     confirmed = $state<Record<string, boolean>>({}),
     search = $state(""),
     limit = $state(15);
-  let editor: HTMLInputElement;
+  let editor = $state<HTMLInputElement>();
   const time = (d: string) =>
     new Date(d).toLocaleString("pl-PL", {
       dateStyle: "medium",

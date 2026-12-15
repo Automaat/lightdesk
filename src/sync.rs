@@ -200,6 +200,7 @@ impl App {
             let blocked = quota.map(|n| Utc::now() + Duration::seconds(n));
             db.execute(
                 "UPDATE instagram SET problem=$1,failures=failures+1,retry_at=$2,
+                inbox_binding=CASE WHEN $1='access' THEN NULL ELSE inbox_binding END,
                 scheduled=scheduled AND NOT $3,
                 next_run=CASE WHEN $3 OR NOT scheduled THEN NULL WHEN $4 THEN next_run ELSE $5 END",
                 &[&reason, &blocked, &pause, &(mode == Mode::Older), &next],
@@ -292,6 +293,11 @@ async fn authorize(app: &App, query: Callback) -> Result<(), Error> {
     App::bind(&tx, &grant.source.account).await?;
     store(&tx, &grant, oauth.seal(&grant.source)?).await?;
     tx.execute(
+        "UPDATE instagram SET inbox_binding=$1, inbox_since=now()",
+        &[&oauth.inbox_binding()],
+    )
+    .await?;
+    tx.execute(
         "UPDATE instagram SET problem=NULL,failures=0 WHERE retry_at IS NULL OR retry_at<=now()",
         &[],
     )
@@ -359,6 +365,8 @@ async fn clear(app: &App, erase: bool) -> Result<(), Error> {
     let mut db = app.connect().await?;
     let tx = db.transaction().await?;
     if erase {
+        tx.query_one("SELECT one FROM instagram FOR UPDATE", &[])
+            .await?;
         tx.batch_execute("DELETE FROM weekly_plans;DELETE FROM archive_sync;DELETE FROM snapshots;DELETE FROM profile;DELETE FROM daily_reach;
             DELETE FROM account_history;DELETE FROM instagram;INSERT INTO instagram(disabled) VALUES(true);").await?;
     } else {
@@ -371,6 +379,7 @@ async fn clear(app: &App, erase: bool) -> Result<(), Error> {
             .await?;
         tx.execute(
             "UPDATE instagram SET credential=NULL,issued_at=NULL,expires_at=NULL,disabled=true,
+            inbox_binding=NULL,inbox_since=NULL,
             scheduled=false,next_run=NULL,problem=NULL,failures=0",
             &[],
         )

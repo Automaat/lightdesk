@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import "./desk.css";
+  import Inbox from "./Inbox.svelte";
   import Experiments from "./Experiments.svelte";
   import Weekly from "./Weekly.svelte";
   import Archive from "./Archive.svelte";
@@ -8,6 +9,19 @@
   let planWeek = $state("");
   let inspect = $state<{ trip: string; asset: string }>();
   let view = $state("overview");
+  let urgent = $state<number>();
+  let generation = 0;
+  async function checkInbox() {
+    const token = ++generation;
+    try {
+      const response = await fetch("/api/inbox?summary=true");
+      if (!response.ok) throw Error();
+      const summary = await response.json();
+      if (token === generation) urgent = summary.urgent;
+    } catch {
+      if (token === generation) urgent = undefined;
+    }
+  }
 
   type Post = {
     media_id: string;
@@ -72,7 +86,7 @@
     if (
       action === "erase" &&
       !confirm(
-        "Usunąć całą lokalną historię, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+        "Usunąć całą lokalną historię, skrzynkę, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
       )
     )
       return;
@@ -95,7 +109,10 @@
         window.location.assign(await response.json());
         return;
       }
-      if (action === "erase") view = "overview";
+      if (action === "erase") {
+        view = "overview";
+        void checkInbox();
+      }
       account = await response.json();
       await request("report");
       if (!error)
@@ -226,7 +243,9 @@
         error =
           "Nie udało się połączyć. Sprawdź uprawnienia i ponów logowanie.";
     });
+    void checkInbox();
     const timer = setInterval(() => {
+      if (!document.hidden) void checkInbox();
       if (!busy && !document.hidden && account?.scheduled)
         void request("report", undefined, true);
     }, 60000);
@@ -258,21 +277,25 @@
       <small
         >{view === "archive"
           ? "Cinebase / Materiały"
-          : view === "plan"
-            ? "Instagram / Redakcja"
-            : "Instagram / Analityka"}</small
+          : view === "inbox"
+            ? "Instagram / Kontakt"
+            : view === "plan"
+              ? "Instagram / Redakcja"
+              : "Instagram / Analityka"}</small
       >
       <h1>
         {view === "archive"
           ? "Archiwum"
-          : view === "plan"
-            ? "Plan tygodnia"
-            : view === "tests"
-              ? "Eksperymenty"
-              : "Twoje publikacje"}
+          : view === "inbox"
+            ? "Skrzynka"
+            : view === "plan"
+              ? "Plan tygodnia"
+              : view === "tests"
+                ? "Eksperymenty"
+                : "Twoje publikacje"}
       </h1>
     </div>
-    {#if view !== "plan"}<div class="buttons">
+    {#if view !== "plan" && view !== "inbox"}<div class="buttons">
         {#if account?.connected}<button
             disabled={busy}
             onclick={() => request("sync", "")}>Pobierz z Meta</button
@@ -386,7 +409,7 @@
         </div>
       </details>
     {/if}
-    {#if report.sample && view !== "archive" && view !== "plan"}
+    {#if report.sample && view !== "archive" && view !== "plan" && view !== "inbox"}
       <div class="banner">
         <span
           ><strong>Tryb demonstracyjny.</strong> To przykładowe publikacje. Zaimportuj
@@ -415,8 +438,21 @@
       <button aria-pressed={view === "plan"} onclick={() => (view = "plan")}
         >Plan tygodnia</button
       >
+      <button aria-pressed={view === "inbox"} onclick={() => (view = "inbox")}
+        >Skrzynka{#if urgent}
+          <span class="urgent" aria-live="polite">Pilne · {urgent}</span
+          >{/if}</button
+      >
     </nav>
-    {#if view === "archive"}
+    {#if view === "inbox"}
+      <Inbox
+        {urgent}
+        oncount={(count) => {
+          generation++;
+          urgent = count;
+        }}
+      />
+    {:else if view === "archive"}
       <Archive posts={report.sample ? [] : items} {inspect} />
     {:else if view === "plan"}
       <Planner

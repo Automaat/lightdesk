@@ -281,6 +281,42 @@ As an alternative, store the numeric Instagram user ID in `~/.config/lightdesk/i
 - **Pobierz historię JSON** exports all post observations, follower history, daily reach, experiment designs and group assignments. **Usuń lokalną historię** clears the database history, binding, schedule and stored token after confirmation. It leaves local configuration, downloaded exports, backups and Instagram itself untouched.
 - Tests use a simulated Graph endpoint and a separate PostgreSQL schema. A real login requires a configured app, callback and account.
 
+## Private inbox
+
+Open **Skrzynka → Zobacz przykład** to try synthetic conversations without Instagram. The inbox accepts incoming text only. It never sends replies, marks Instagram messages as seen, follows users or likes comments. Live delivery is off by default.
+
+- Local Polish and English keyword rules group potential orders, questions and other conversations. Comments use the parent comment ID and messages use the sender ID. The **Pilne** badge flags an open conversation with commercial interest and an outstanding deadline cue. Check the original conversation before acting. The rules can miss enquiries or flag unrelated text.
+- The visible dashboard checks counts every minute. Choose **Odśwież** for the latest conversations. There are no external notifications. The list shows 20 threads per page with up to 40 recent entries each. A new message reopens a resolved thread.
+- Edit the suggested Polish or English template and use **Kopiuj szkic**. Review and reply manually in Instagram. Drafts live only in the current view. Leaving it or switching filters can discard edits. No messages go to an AI provider.
+- **Przechowywanie** offers 1, 7, 30 (default) or 90 days per entry. Expired entries disappear from queries immediately. Startup and a 15-minute cleanup remove them from PostgreSQL. Reducing the period prunes immediately. **Usuń lokalnie** deletes the entire thread, including older entries outside the preview. Neither action modifies Instagram.
+- The private database stores unencrypted message text, author names or scoped identifiers, event times, media IDs where supplied, classification and local status. Protect the database and backups. Analytics exports exclude the inbox. Disconnect stops ingestion and retains history until expiry. Full local account erasure also clears messages and replay receipts.
+
+### Enable incoming delivery
+
+1. Configure [Instagram Login](#instagram-login) and obtain the appropriate [Instagram permissions](https://developers.facebook.com/docs/instagram/platform/instagram-api/changelog/). Use only the channels approved for the app. Add the following synthetic `inbox` section to the private `instagram-app.json` and replace both placeholders locally. Use a separate random verification token of at least 32 characters and the Meta app secret that signs webhook requests.
+
+```json
+{
+  "inbox": {
+    "comments": true,
+    "messages": true,
+    "verify_token": "replace-with-a-private-random-token",
+    "signing_secret": "replace-with-the-webhook-app-secret"
+  }
+}
+```
+
+2. Restart and repeat Instagram Login. Each enabled channel requests its own permission, `instagram_business_manage_comments` or `instagram_business_manage_messages`. The token exchange must explicitly confirm every requested permission. Manual tokens do not enable delivery. Repeat login after changes to the enabled channels. An expired login, detected access failure or disconnect stops intake.
+3. Configure public HTTPS for only the exact GET and POST path `/webhooks/instagram` on a dedicated ingress forwarding to `http://127.0.0.1:8791/webhooks/instagram`. Preserve the query, raw body and signature header. Disable request and payload logging. Keep the dashboard on port 8790 private. Lightdesk creates no public network route.
+4. Register this callback with the verification token in Meta and subscribe the app and professional account to the enabled [webhook fields](https://developers.facebook.com/docs/graph-api/webhooks/reference/instagram) (`comments`, `messages`). Follow the [Instagram API collection](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api) for the account subscription. Check delivery with a test account. Lightdesk never modifies Meta subscriptions. Remove them in Meta when disabling delivery.
+
+The receiver checks the subscription challenge and verifies the HMAC-SHA256 signature of each raw delivery before parsing up to 1 MiB. Only signed Instagram entries matching the authorized account since login are eligible. The freshness window allows 24 hours of delay and five minutes of clock skew. Event ID digests prevent duplicate delivery, including after local deletion. Cleanup removes replay receipts after 26 hours. Text entries over 16 KiB, attachments without text, echoes and unsupported events are ignored. Delivered message unsends remove matching local text. Edits and comment deletions are not synchronized. No historical import runs.
+
+### Local inbox API
+
+- `GET /api/inbox?summary=true` returns open and urgent counts only. `GET /api/inbox` returns open conversations. Use `done=true`, zero-based `page`, or `category=lead`, `question` or `other`. `sample=true` returns only synthetic examples.
+- `POST /api/inbox` requires `X-Lightdesk: 1` and JSON. Use `action` of `resolve`, `reopen` or `delete` with the returned thread `id` and `version`. For `retention`, supply `previous` and `days` as numbers. Reload after a 409 conflict. These actions are local only.
+
 ## Publication queue
 
 1. Under **Plan tygodnia → Przegląd postów**, approve a specific post and future time. Check the browser's UTC offset for the selected date. Lightdesk fixes that instant in UTC and preserves the original wall time and offset, even if the device later changes time zone.

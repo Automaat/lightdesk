@@ -28,6 +28,7 @@ pub const CALLBACK: &str = "/api/instagram/callback";
 struct Settings {
     #[serde(default)]
     allow_publish: bool,
+    inbox: Option<crate::inbox::Settings>,
     client_id: String,
     client_secret: String,
     redirect_uri: String,
@@ -111,6 +112,9 @@ impl OAuth {
     }
 
     fn new(settings: Settings, key: &[u8]) -> Result<Self> {
+        if let Some(inbox) = &settings.inbox {
+            inbox.validate()?;
+        }
         Ok(Self {
             settings,
             client: meta::client()?,
@@ -124,12 +128,42 @@ impl OAuth {
         })
     }
 
+    pub fn inbox(&self) -> Option<&crate::inbox::Settings> {
+        self.settings.inbox.as_ref()
+    }
+
+    pub fn inbox_binding(&self) -> Option<String> {
+        self.inbox().map(|cfg| {
+            format!(
+                "{}:{}:{}",
+                self.settings.client_id, cfg.comments, cfg.messages
+            )
+        })
+    }
+
     fn scopes(&self) -> String {
+        let mut scopes = vec![SCOPES];
         if self.settings.allow_publish {
-            format!("{SCOPES},instagram_business_content_publish")
-        } else {
-            SCOPES.into()
+            scopes.push("instagram_business_content_publish");
         }
+        if let Some(cfg) = self.inbox() {
+            if cfg.comments {
+                scopes.push("instagram_business_manage_comments");
+            }
+            if cfg.messages {
+                scopes.push("instagram_business_manage_messages");
+            }
+        }
+        scopes.join(",")
+    }
+
+    fn granted(&self, permissions: &Value) -> bool {
+        self.scopes().split(',').all(|scope| match permissions {
+            Value::String(s) => s.split(',').any(|p| p.trim() == scope),
+            Value::Array(a) => a.iter().any(|p| p == scope),
+            Value::Null => self.inbox().is_none(),
+            _ => false,
+        })
     }
 
     pub async fn start(&self) -> Result<String, Error> {
@@ -182,12 +216,7 @@ impl OAuth {
         ]))
         .await?;
         let short = v.pointer("/data/0").unwrap_or(&v);
-        if let Some(perms) = short["permissions"].as_str()
-            && !self
-                .scopes()
-                .split(',')
-                .all(|scope| perms.split(',').any(|p| p.trim() == scope))
-        {
+        if !self.granted(&short["permissions"]) {
             return Err(Error::Access);
         }
         let token = short["access_token"].as_str().ok_or(Error::Access)?;
@@ -266,10 +295,16 @@ impl OAuth {
 
 #[cfg(test)]
 impl OAuth {
+    pub fn with_inbox(mut self, inbox: crate::inbox::Settings) -> Self {
+        self.settings.inbox = Some(inbox);
+        self
+    }
+
     pub fn stub(host: &str) -> Self {
         let mut auth = Self::new(
             Settings {
                 allow_publish: false,
+                inbox: None,
                 client_id: "4242".into(),
                 client_secret: "synthetic-secret".into(),
                 redirect_uri: format!("https://example.invalid{CALLBACK}"),
@@ -286,6 +321,20 @@ impl OAuth {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inbox_channels_require_explicit_grants() {
+        let mut cfg = crate::inbox::fixture();
+        cfg.messages = false;
+        let auth = OAuth::stub("https://example.invalid").with_inbox(cfg);
+        assert!(auth.scopes().contains("instagram_business_manage_comments"));
+        assert!(!auth.scopes().contains("instagram_business_manage_messages"));
+        assert!(!auth.granted(&Value::Null));
+        assert!(!auth.granted(&Value::String(SCOPES.into())));
+        assert!(auth.granted(&serde_json::json!(
+            auth.scopes().split(',').collect::<Vec<_>>()
+        )));
+    }
+
     #[tokio::test]
     async fn only_one_pending_login() {
         let auth = OAuth::stub("https://example.invalid");
