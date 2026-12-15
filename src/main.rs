@@ -51,6 +51,9 @@ enum Error {
     Experiment,
     Portfolio,
     PortfolioConflict,
+    Master,
+    Edition,
+    EditionChanged,
     Inbox,
     TestChanged,
     Decision,
@@ -101,6 +104,18 @@ impl IntoResponse for Error {
             Self::Inbox => (
                 StatusCode::CONFLICT,
                 "Skrzynka się zmieniła. Odśwież widok i sprawdź wiadomości.",
+            ),
+            Self::Master => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Wybierz dokładnie ten eksport JPEG z Lightrooma, który jest w archiwum. Limit to 128 MiB i 100 megapikseli.",
+            ),
+            Self::Edition => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź dane oferty, rozdzielczość, akceptację i dostępny nakład.",
+            ),
+            Self::EditionChanged => (
+                StatusCode::CONFLICT,
+                "Odśwież oferty i sprawdź wersję zdjęcia, prawa, adres portfolio oraz zajęte formaty.",
             ),
             Self::Portfolio => (
                 StatusCode::UNPROCESSABLE_ENTITY,

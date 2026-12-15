@@ -191,7 +191,8 @@ async fn edit(tx: &Transaction<'_>, change: Change) -> Result<Value, Error> {
         Change::Unlink { key, url } => {
             tx.execute(
                 "DELETE FROM portfolio_destinations WHERE key=$1 AND url=$2
-                AND NOT EXISTS(SELECT 1 FROM portfolio_campaigns WHERE destination=$1)",
+                AND NOT EXISTS(SELECT 1 FROM portfolio_campaigns WHERE destination=$1)
+                AND NOT EXISTS(SELECT 1 FROM editions WHERE destination=$1)",
                 &[&key, &url],
             )
             .await?
@@ -250,12 +251,14 @@ pub(super) async fn list(
         JOIN archive_sync s USING(library,trip)
         WHERE l.library=$1 AND a.trip=ANY($2) AND a.present AND NOT s.offline AND l.kind='portfolio'
         AND l.state='confirmed' GROUP BY l.target)
-        SELECT key,kind,url,coalesce(matched,0) FROM portfolio_destinations d LEFT JOIN links ON target=d.key ORDER BY key",
+        SELECT key,kind,url,coalesce(matched,0),
+            EXISTS(SELECT 1 FROM editions e WHERE e.destination=d.key AND e.library=$1 AND e.trip=ANY($2))
+        FROM portfolio_destinations d LEFT JOIN links ON target=d.key ORDER BY key",
         &[&library,&trips]).await?;
     for row in rows {
         destinations.push(
             json!({"key":row.get::<_,&str>(0),"kind":row.get::<_,&str>(1),
-            "url":row.get::<_,&str>(2),"matches":row.get::<_,i64>(3)}),
+            "url":row.get::<_,&str>(2),"matches":row.get::<_,i64>(3),"has_offers":row.get::<_,bool>(4)}),
         );
     }
     let mut stats = events::totals(&tx).await?;

@@ -354,6 +354,20 @@ summary {
   border-bottom: 3px solid transparent;
   color: var(--sub);
 }
+.portfolio-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 22px;
+}
+.portfolio-sections button {
+  font-size: 14px;
+  padding: 10px;
+}
+.portfolio-sections button[aria-pressed="true"] {
+  background: var(--green);
+  color: white;
+}
 .tabs .urgent {
   background: #f4e7cd;
   color: #753b0f;

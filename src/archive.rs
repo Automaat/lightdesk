@@ -1,5 +1,6 @@
 mod copy;
 mod curation;
+mod editions;
 mod planner;
 mod portfolio;
 pub(crate) mod publishing;
@@ -25,6 +26,7 @@ pub fn routes(config: Option<Config>, renderer: Option<renders::Engine>) -> Rout
     Router::new()
         .merge(renders::routes(renderer))
         .merge(copy::routes())
+        .merge(editions::routes())
         .merge(publishing::routes())
         .route(
             "/api/portfolio",
@@ -131,6 +133,7 @@ async fn sync(app: &App, cfg: Arc<Config>, trip: i64) -> Result<(), Error> {
         )
         .await?;
     }
+    editions::invalidate(&tx, &library, trip).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -267,6 +270,7 @@ async fn review(
         )
         .await?;
     }
+    editions::invalidate(&tx, &cfg.library, trip).await?;
     tx.commit().await?;
     Ok(Json(json!({"saved":true})))
 }

@@ -32,11 +32,15 @@ fn photo(db: &mut Catalog, name: &str, digest: &str) -> i64 {
 }
 
 fn setup() -> (tempfile::TempDir, Config) {
+    setup_with_digest(&"a".repeat(64))
+}
+
+pub(super) fn setup_with_digest(digest: &str) -> (tempfile::TempDir, Config) {
     let directory = tempfile::tempdir().unwrap();
     let catalog = directory.path().join("catalog.sqlite");
     let mut db = Catalog::open(&catalog).unwrap();
     let library = db.studio_namespace().unwrap();
-    assert_eq!(photo(&mut db, "secret/final.jpg", &"a".repeat(64)), 1);
+    assert_eq!(photo(&mut db, "secret/final.jpg", digest), 1);
     photo(&mut db, "copy.jpeg", &"a".repeat(64));
     let entries =
         inventory(&b"25\x00private.arw\x0020\x00other.png\x0025\x00clip.mov\x00"[..]).unwrap();
