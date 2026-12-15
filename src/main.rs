@@ -52,6 +52,8 @@ enum Error {
     Portfolio,
     PortfolioConflict,
     Interest,
+    Partner,
+    Kit,
     Master,
     Edition,
     EditionChanged,
@@ -121,6 +123,14 @@ impl IntoResponse for Error {
             Self::Portfolio => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź dane portfolio, kwoty i format zdarzeń. Podaj tylko anonimowe identyfikatory.",
+            ),
+            Self::Partner => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź dane współpracy, etap i daty. Używaj nazw firm bez prywatnych danych kontaktowych.",
+            ),
+            Self::Kit => (
+                StatusCode::CONFLICT,
+                "Sprawdź pomiary Meta, wersję współpracy, treść, dostępność zdjęć i zgody. Przygotuj podgląd ponownie.",
             ),
             Self::Interest => (
                 StatusCode::CONFLICT,

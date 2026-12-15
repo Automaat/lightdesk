@@ -225,7 +225,14 @@ async fn check_curation(app: &App, cfg: &Arc<Config>) {
 
 pub(super) async fn db_fixture() -> (App, tokio_postgres::Client, String) {
     let mut db = crate::database().unwrap();
-    let schema = format!("archive_{}", Utc::now().timestamp_micros());
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let schema = format!(
+        "archive_{}_{}_{}",
+        std::process::id(),
+        Utc::now().timestamp_micros(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
     db.options(format!("-c search_path={schema}"));
     let app = App {
         db,
