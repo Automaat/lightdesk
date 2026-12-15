@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Creative from "./Creative.svelte";
+  import CopyEditor from "./CopyEditor.svelte";
+  let picks = $state<Record<number, number>>({});
   const goals = {
     growth: "Zasięg",
     engagement: "Rozmowa",
@@ -371,6 +373,13 @@
                     version={plan.version}
                     slot={s}
                     choices={plan.choices}
+                    onPick={() => (picks[s.day] = (picks[s.day] ?? 0) + 1)}
+                  />
+                  <CopyEditor
+                    {week}
+                    slot={s}
+                    plan={plan.version}
+                    generation={picks[s.day] ?? 0}
                   />
                 {/key}
               {/if}

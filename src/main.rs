@@ -44,6 +44,8 @@ enum Error {
     Plan,
     PlanChanged,
     Render,
+    Copy,
+    Provider,
     Stale,
 }
 impl IntoResponse for Error {
@@ -73,6 +75,14 @@ impl IntoResponse for Error {
             Self::Plan => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź tydzień, ustawienia planu i dostępność materiałów.",
+            ),
+            Self::Copy => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź długość tekstów, opisy materiałów i potwierdzenie źródeł.",
+            ),
+            Self::Provider => (
+                StatusCode::BAD_GATEWAY,
+                "Nie udało się odczytać wyboru modelu. Skorzystaj z lokalnych propozycji lub własnego tekstu.",
             ),
             Self::Render => (
                 StatusCode::SERVICE_UNAVAILABLE,

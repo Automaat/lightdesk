@@ -74,7 +74,7 @@ struct Job {
     sources: Vec<Source>,
 }
 
-fn hash(data: &[u8]) -> String {
+pub(super) fn hash(data: &[u8]) -> String {
     digest(&SHA256, data)
         .as_ref()
         .iter()
@@ -157,6 +157,15 @@ async fn context(app: &App, scope: Scope, week: NaiveDate) -> Result<(Arc<Config
 
 async fn versions(app: &App, scope: Scope, week: NaiveDate) -> Result<Vec<Value>, Error> {
     let (cfg, plan) = context(app, scope, week).await?;
+    current_versions(app, &cfg, week, &plan).await
+}
+
+pub(super) async fn current_versions(
+    app: &App,
+    cfg: &Config,
+    week: NaiveDate,
+    plan: &Value,
+) -> Result<Vec<Value>, Error> {
     if plan["approved"] != true {
         return Ok(vec![]);
     }
@@ -177,7 +186,7 @@ async fn versions(app: &App, scope: Scope, week: NaiveDate) -> Result<Vec<Value>
         .await?;
     for row in rows {
         let request: Request = serde_json::from_str(row.get(2)).map_err(|_| Error::Database)?;
-        if let Ok(job) = Job::new(week, &plan, request)
+        if let Ok(job) = Job::new(week, plan, request)
             && job.key(&cfg.library) == row.get::<_, String>(0)
         {
             result.push(json!({"version":row.get::<_,String>(1),"request":job.request,"chosen":row.get::<_,bool>(3)}));
@@ -346,6 +355,15 @@ async fn select(
     {
         return Err(Error::PlanChanged);
     }
+    tx.execute(
+        "UPDATE editorial_copy SET approved=false,version=nextval('copy_versions') WHERE library=$1 AND monday=$2 AND day=$3",
+        &[
+            &cfg.library,
+            &week,
+            &(day.as_u64().ok_or(Error::Plan)? as i16),
+        ],
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"chosen":id})))
 }

@@ -129,3 +129,20 @@ CREATE TABLE IF NOT EXISTS creative_files (
   bytes bytea NOT NULL,
   PRIMARY KEY(version,name)
 );
+
+CREATE SEQUENCE IF NOT EXISTS copy_versions;
+CREATE TABLE IF NOT EXISTS editorial_copy (
+  library text NOT NULL,
+  monday date NOT NULL,
+  day smallint NOT NULL,
+  language text NOT NULL CHECK(language IN ('pl','en')),
+  trips bigint[] NOT NULL,
+  plan_version text NOT NULL,
+  binding text NOT NULL,
+  version bigint NOT NULL DEFAULT nextval('copy_versions'),
+  content text NOT NULL,
+  approved boolean NOT NULL,
+  PRIMARY KEY(library,binding),
+  FOREIGN KEY(library,monday) REFERENCES weekly_plans ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS copy_style ON editorial_copy(library,language,version DESC) WHERE approved;

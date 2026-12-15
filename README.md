@@ -171,6 +171,33 @@ Lightdesk checks the catalog before and after rendering and validates the plan a
 - Append `/{version}/preview.mp4`, `/{version}/cover.jpg` (moving formats), `/{version}/portrait-1.jpg` or `/{version}/square-1.jpg` to fetch an artifact. Slides start at 1. Single byte ranges are supported for playback.
 - POST to `/api/plan/{monday}/renders/{version}` with `expected` set to the currently chosen version ID, or an empty string for the first choice. A changed plan, stale version or conflicting choice requires another review.
 
+## Editorial copy
+
+Open **Plan tygodnia** and approve a draft for preparation. Under a card, expand **Tekst publikacji · PL / EN**. The editor follows the selected Cinebase variant and its shot order, or the planned capture until you choose a variant. Polish and English have independent drafts and editorial approvals.
+
+1. Check the private source list. Each item identifies the trip, capture, revision, manually supplied topic and place, indexed camera and any available exposure label. Missing values are marked. The editor reads indexed metadata and embedded JPEG data only. Many exports lack EXIF. The editor does not fetch original photos, RAW files, coordinates or paths.
+2. Describe the visible scene for each input. Enter your own words or paste a voice note transcript in the target language. **Pokaż wypowiedzi** explicitly loads up to 20 short cues from a selected video. Verify the speaker and transcription before using an excerpt. The selected cue references the source ID and start time until you edit the note.
+3. Write the fields yourself or request three local alternatives. Openings and calls to action follow the format, language and objective. Body text uses supplied wording, optional location and optional camera details. With no description, the editor uses a neutral viewing prompt. It does not invent a memory or translate notes. Alt text starts from each supplied visual description. Check it against the actual crop.
+4. Save an incomplete draft or confirm the caption and all alt texts for editorial use. A different plan version, language or media selection has its own record. Changing the selected variant revokes the previous editorial approval. Refresh after conflicts. Approval never schedules or publishes anything.
+
+Local suggestions learn preferred hook length and the frequency of questions from up to ten approved edits in the same language within accessible trips. Previous captions are not pasted into new stories. Notes and edits are stored in private PostgreSQL. Forgetting a trip removes associated text. Full history erasure clears all editorial records.
+
+### Optional model selection
+
+Manual writing and local suggestions need no provider. For optional ranking, configure a trusted loopback service implementing a chat completions endpoint. Create `~/.config/lightdesk/copy-provider.json` with mode 600.
+
+```json
+{"port": 1234, "model": "local-model"}
+```
+
+Only **Poproś model o wybór** sends a request after confirmation. The service receives the target language, goal, three generic hook and CTA pairs, and aggregate style statistics at `http://127.0.0.1:PORT/v1/chat/completions`. No photos, captions, notes, transcripts, EXIF, locations or identifiers are sent. The response message must contain only a JSON object such as `{"choice": 1}`. The server accepts indices 0–2. Redirects, proxy settings and free-form generated text are rejected. A local service can forward requests elsewhere. Use one you trust.
+
+### Local copy API
+
+- `GET /api/plan/{monday}/copy/{day}?language=pl` returns the current binding, private evidence and saved version for a zero-based day. Use `en` for English. All POSTs require the language query and `X-Lightdesk: 1`.
+- POST to that path with `/speech` before the query, passing `binding` and string `asset`, to request excerpts for a video in scope. POST to `/draft` with `binding`, `notes` and boolean `provider` to propose alternatives without saving. Notes contain `visual` (one description per ordered source), `voice` (transcribed text), optional `cue` (asset ID and start in ms), and booleans `technical` and `location`.
+- POST to the base copy path with `binding`, `expected` (string version or empty initially), `content` and `approve`. Content contains `notes` and `text`. Text contains `hook`, `caption`, `cta` and the ordered `alt` array. The combined caption is limited to 2,200 characters. Reserve approval and model use for explicit human decisions.
+
 ## Instagram Login
 
 The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). Lightdesk asks for `instagram_business_basic` and `instagram_business_manage_insights` only. Test app roles and production access separately.
