@@ -250,6 +250,14 @@ async fn create(
     Ok(Json(json!({"version":id,"reused":false})))
 }
 
+pub(super) fn version_id(key: &str, files: &Files) -> String {
+    let manifest: Vec<_> = files
+        .iter()
+        .map(|(name, data)| (name, hash(data)))
+        .collect();
+    hash(&serde_json::to_vec(&(key, manifest)).unwrap())
+}
+
 async fn store(
     app: &App,
     library: &str,
@@ -257,11 +265,7 @@ async fn store(
     key: &str,
     files: Files,
 ) -> Result<String, Error> {
-    let manifest: Vec<_> = files
-        .iter()
-        .map(|(name, data)| (name, hash(data)))
-        .collect();
-    let id = hash(&serde_json::to_vec(&(key, manifest)).unwrap());
+    let id = version_id(key, &files);
     let trips: Vec<_> = job.sources.iter().map(|s| s.trip).collect();
     let body = serde_json::to_string(&job.request).map_err(|_| Error::Plan)?;
     let mut db = app.connect().await?;

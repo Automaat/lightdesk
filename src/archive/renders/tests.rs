@@ -208,6 +208,16 @@ async fn database_snapshots_renders() {
             &axum::body::to_bytes(response.into_body(), 8).await.unwrap()[4..],
             b"ftyp"
         );
+        if kind == "reel" || kind == "makingof" {
+            let video = db
+                .query_one(
+                    "SELECT bytes FROM creative_files WHERE version=$1 AND name='preview.mp4'",
+                    &[&id],
+                )
+                .await
+                .unwrap();
+            super::super::publishing::artifacts::probe(&engine.tools, video.get(0)).unwrap();
+        }
         let files = db
             .query(
                 "SELECT name,bytes FROM creative_files WHERE version=$1 AND name<>'preview.mp4'",
@@ -419,7 +429,8 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
         assert_eq!(v["state"], "approve");
         v
     };
-    approve().await;
+    let trial = approve().await;
+    super::super::publishing::tests::cancel(app, cfg, week, &trial).await;
     db.execute(
         "UPDATE post_reviews SET slot_time='2099-01-08T11:00:00+02:00'",
         &[],
@@ -433,6 +444,7 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
         .unwrap();
     assert_eq!(card().await["state"], "changed");
     let saved = approve().await;
+    super::super::publishing::tests::dry_run(app, cfg, week, &saved).await;
     let mut edited = body.clone();
     edited["expected"] = read().await["version"].clone();
     edited["content"]["text"]["caption"] = json!("new caption");
@@ -446,7 +458,8 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
         .unwrap();
     assert_eq!(card().await["state"], "changed");
     assert_eq!(decide(&saved, "approve", at).await.unwrap().status(), 409);
-    approve().await;
+    let chosen = approve().await;
+    super::super::publishing::tests::queue(app, cfg, week, &chosen).await;
     let config = Config {
         library: cfg.library.clone(),
         catalog: cfg.catalog.clone(),
@@ -470,6 +483,7 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
     .unwrap();
     let swapped = card().await;
     assert_eq!(swapped["state"], "changed");
+    super::super::publishing::tests::stale(app, cfg).await;
     assert_eq!(swapped["channel"], "reels");
     assert_eq!(decide(&swapped, "approve", at).await.unwrap().status(), 422);
     let next = read().await;

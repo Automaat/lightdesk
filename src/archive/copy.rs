@@ -1,5 +1,9 @@
 mod compose;
 mod desk;
+
+pub(super) async fn reviewed(app: &App, scope: Scope, week: NaiveDate) -> Result<Value, Error> {
+    Ok(desk::list(State(app.clone()), scope, Path(week)).await?.0)
+}
 use super::{
     App, Config, Error, Json, Path, Reply, Router, Scope, State, Value, get, json, planner, post,
     renders,

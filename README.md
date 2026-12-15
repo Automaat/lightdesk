@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Automaat/lightdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/Automaat/lightdesk/actions/workflows/ci.yml)
 
-Lightdesk is a local Instagram analytics desk for photographers. Compare how often people save and share your work and choose a format to test next. This first release has no publishing, messaging or engagement actions.
+Lightdesk is a local Instagram analytics desk for photographers. Compare how often people save and share your work and choose a format to test next. Publication defaults to manual handoff and local simulation. Live scheduling requires separate server configuration and an explicit decision per post.
 
 ## Run locally
 
@@ -200,7 +200,7 @@ Only **Poproś model o wybór** sends a request after confirmation. The service 
 
 ## Weekly post review
 
-Open **Plan tygodnia → Przegląd postów** on an approved week. Use **Bieżący tydzień** to jump back from next week. No action here schedules a post or writes to Instagram.
+Open **Plan tygodnia → Przegląd postów** on an approved week. Use **Bieżący tydzień** to jump back from next week. Approval alone never schedules a post.
 
 - **Kalendarz** shows the planned days in order. **Dziś** shows today's entries within the selected week. **Pomysły** collects unfinished and deferred posts for that week. Deferred items keep their original dates. Rejected posts stay in the calendar and can be restored.
 - **Edytuj** focuses the preparation card. Save changes before returning to review. Only saved media and text appear in the review. Select a render and approve the copy in the planned language. The account ID comes from the local profile bound by a CSV import or Instagram access. A demo or disconnected account cannot approve posts.
@@ -215,7 +215,7 @@ Open **Plan tygodnia → Przegląd postów** on an approved week. Use **Bieżąc
 
 ## Instagram Login
 
-The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). Lightdesk asks for `instagram_business_basic` and `instagram_business_manage_insights` only. Test app roles and production access separately.
+The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). By default Lightdesk asks only for `instagram_business_basic` and `instagram_business_manage_insights`. Test app roles and production access separately.
 
 1. Choose a trusted HTTPS address reachable by the Mac's browser. Forward only GET requests for the exact path `/api/instagram/callback` to the same path on `http://127.0.0.1:8790`. Preserve the query and set the upstream Host to `127.0.0.1:8790`. Disable request logging for that route. Keep the dashboard and all other routes private. The app does not set up a proxy or DNS.
 2. Register the exact HTTPS callback in the Instagram app settings. Store the Instagram App ID, secret and callback in `~/.config/lightdesk/instagram-app.json` on the server. Use mode 700 for the directory and 600 for the file. The following example is synthetic.
@@ -246,6 +246,41 @@ As an alternative, store the numeric Instagram user ID in `~/.config/lightdesk/i
 - **Odłącz konto** stops local access and removes the encrypted token. Revoke the grant separately on Instagram. User-managed token files remain disabled until explicitly reconnected. Remove those files yourself when no longer needed.
 - **Pobierz historię JSON** exports all post observations, follower history and daily reach. **Usuń lokalną historię** clears the database history, binding, schedule and stored token after confirmation. It leaves local configuration, downloaded exports, backups and Instagram itself untouched.
 - Tests use a simulated Graph endpoint and a separate PostgreSQL schema. A real login requires a configured app, callback and account.
+
+## Publication queue
+
+1. Under **Plan tygodnia → Przegląd postów**, approve a specific post and future time. Check the browser's UTC offset for the selected date. Lightdesk fixes that instant in UTC and preserves the original wall time and offset, even if the device later changes time zone.
+2. **Pobierz do publikacji ręcznej** downloads the ordered feed JPEGs or the MP4 and cover, plus a separate caption and ordered alt text file. Manual posting stays outside the queue.
+3. **Zaplanuj symulację** validates the local artifacts and saves a durable dry run. The server repeats validation at the due time. Simulation never contacts Meta or object storage. It does not verify remote permissions or guarantee platform acceptance.
+4. Use **Historia i anulowanie** to inspect jobs across weeks or cancel a waiting or processing job. **Zatrzymaj wszystkie** pauses the worker across all weeks and survives restarts. Stop or cancel before the final send. Neither control can recall a request already sent. Review pending jobs before resuming.
+5. The Mac, local database and catalog must be available. The worker starts processing at the due instant and checks the queue every ten seconds. Upload and platform processing add latency. Jobs over 15 minutes late require fresh review. For a changed, cancelled or blocked post, cancel any outstanding job, revoke approval, approve again and schedule the new version.
+
+### Optional live publishing
+
+Keep live publishing disabled during tests. A local profile from a CSV alone cannot publish.
+
+- Follow [Meta's publishing guide](https://developers.facebook.com/documentation/instagram-platform/content-publishing). For Instagram Login set `"allow_publish": true` in the private Instagram app settings, restart and repeat login to request `instagram_business_content_publish`. Alternatively supply a manual token with publishing access. The worker checks account identity, professional account type and [publishing quota](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit) before uploads.
+- Create a dedicated private Cloudflare R2 bucket with public access disabled, a one-day expiry rule for `lightdesk/` and credentials restricted to that bucket. Meta retrieves approved exports using [signed GET links](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) valid for 15 minutes. Treat the links as bearer credentials. Expiring a link does not delete the object. The bucket lifecycle handles cleanup, including interrupted uploads. Keep the NAS, database and dashboard private.
+- Save the following synthetic template locally as `~/.config/lightdesk/publishing.json` with mode 600. Replace the storage credentials and set `enabled` to true only when ready. The account ID here belongs to Cloudflare.
+
+```json
+{
+  "enabled": false,
+  "account_id": "00000000000000000000000000000000",
+  "bucket": "example-private-delivery",
+  "key_id": "replace-locally",
+  "secret": "replace-locally"
+}
+```
+
+- **Zaplanuj na Instagramie** requires a separate confirmation per approved post. Verify the destination and time. A live job can run without further interaction. Disconnecting cancels unsent jobs. Manual publication of the same content is outside duplicate detection.
+- The [media endpoint](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media) receives 4:5 JPEGs with alt text, up to ten ordered slides per Lightdesk carousel. Reels use the approved silent vertical MP4, cover and caption. Stories require a Business account and use the video only. Captions for Stories and alt text for video stay local. Add music, links and stickers manually instead. Videos use a conservative 3–60 second range. Older previews with MP4 edit lists require a fresh variant or manual handoff.
+- The server verifies artifact hashes, format and approval before use. Temporary preparation failures retry up to four times with at least a minute between attempts. Before sending `media_publish`, the worker records the container and a durable sending state. After a lost response it only checks container status. A confirmed publication can lack a media ID. Unresolved results stay marked for manual verification and block another live job for that day in this library.
+
+### Queue API
+
+- `GET /api/publications` returns the pause switch, live configuration availability and scoped job states. POST to the same route with `action` set to `pause`, `resume` or `cancel` with a string job `id`.
+- POST to `/api/plan/{monday}/queue` with the approved card's `expected` token for a dry run. A live job also requires `live` set to true and `confirm` set to `PUBLISH`. All writes require `X-Lightdesk: 1`. Trusted local processes can call this API. Reserve live scheduling and resuming for the photographer's explicit instruction.
 
 ## Development
 

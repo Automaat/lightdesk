@@ -2,6 +2,9 @@
   import { onMount, tick } from "svelte";
   import Creative from "./Creative.svelte";
   import CopyEditor from "./CopyEditor.svelte";
+  import PublicationQueue from "./PublicationQueue.svelte";
+  import { Publications } from "./publications.svelte";
+  const queue = new Publications();
   import PostReview from "./PostReview.svelte";
   let reviewing = $state(false),
     deciding = $state(false),
@@ -217,6 +220,7 @@
 <section aria-label="Planowanie tygodnia">
   {#if error}<p role="alert" class="error">{error}</p>{/if}
   {#if connected}
+    <PublicationQueue {queue} />
     <div class="dates">
       <button
         disabled={busy || deciding}
@@ -265,6 +269,7 @@
           {#if reviewing && !busy}
             {#key plan.version}
               <PostReview
+                {queue}
                 {week}
                 version={plan.version}
                 cards={plan.cards}

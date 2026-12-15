@@ -1,6 +1,7 @@
 mod copy;
 mod curation;
 mod planner;
+pub(crate) mod publishing;
 pub(crate) mod renders;
 mod source;
 use crate::{App, Error};
@@ -22,6 +23,7 @@ pub fn routes(config: Option<Config>, renderer: Option<renders::Engine>) -> Rout
     Router::new()
         .merge(renders::routes(renderer))
         .merge(copy::routes())
+        .merge(publishing::routes())
         .route("/api/archive", get(trips))
         .route("/api/plan/{week}", get(planner::read).post(planner::update))
         .route("/api/shortlist", get(curation::shortlist))
@@ -275,6 +277,11 @@ async fn forget(
     }
     let mut db = app.connect().await?;
     let tx = db.transaction().await?;
+    tx.execute(
+        "DELETE FROM publication_jobs WHERE library=$1 AND $2=ANY(trips)",
+        &[&cfg.library, &trip],
+    )
+    .await?;
     tx.execute(
         "DELETE FROM post_reviews WHERE library=$1 AND $2=ANY(trips)",
         &[&cfg.library, &trip],
