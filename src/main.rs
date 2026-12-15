@@ -49,6 +49,8 @@ enum Error {
     Copy,
     Journal,
     Experiment,
+    Portfolio,
+    PortfolioConflict,
     Inbox,
     TestChanged,
     Decision,
@@ -99,6 +101,14 @@ impl IntoResponse for Error {
             Self::Inbox => (
                 StatusCode::CONFLICT,
                 "Skrzynka się zmieniła. Odśwież widok i sprawdź wiadomości.",
+            ),
+            Self::Portfolio => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź dane portfolio, kwoty i format zdarzeń. Podaj tylko anonimowe identyfikatory.",
+            ),
+            Self::PortfolioConflict => (
+                StatusCode::CONFLICT,
+                "Identyfikator jest zajęty lub dane zmieniły się. Odśwież portfolio i sprawdź wpisy.",
             ),
             Self::Experiment => (
                 StatusCode::UNPROCESSABLE_ENTITY,

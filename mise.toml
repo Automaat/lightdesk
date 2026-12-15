@@ -19,11 +19,13 @@ run = ["npm run build --prefix web", "cargo run --locked --release"]
 [tasks.ci]
 run = [
   "actionlint",
+  "node --test integrations/portfolio.test.mjs",
   "cargo fmt --all -- --check",
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo test --locked",
   "npm ci --prefix web",
   "npm run lint --prefix web",
+  "web/node_modules/.bin/prettier --check integrations",
   "npm run check --prefix web",
   "npm run build --prefix web",
 ]
