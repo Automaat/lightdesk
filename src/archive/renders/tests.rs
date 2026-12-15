@@ -1,0 +1,293 @@
+use super::*;
+use cinebase_catalog::{Catalog, Moment, Trip, inventory};
+use std::process::Command;
+
+#[test]
+fn rejects_unreviewed_creatives_and_bad_byte_ranges() {
+    assert_eq!(interval("bytes=1-3", 5), Some((1, 3)));
+    assert_eq!(interval("bytes=-2", 5), Some((3, 4)));
+    for s in [
+        "bytes=8-",
+        "bytes=0-1,2-3",
+        "bytes=-0",
+        "bytes=--2147483648",
+        "bytes=2-0",
+    ] {
+        assert_eq!(interval(s, 5), None);
+    }
+    let mut request = json!({"version":"2","day":0,"kind":"story","focus":50,"order":[{"asset":"1","revision":"a"}]});
+    let week = "2027-01-04".parse().unwrap();
+    let mut plan = json!({"version":"2","approved":true,"cards":[{"slot":{"day":0,"asset":"1","revision":"a"}}],"choices":[
+        {"trip":"1","asset":"1","revision":"a","kind":"video","ready":true},
+        {"trip":"1","asset":"2","revision":"b","kind":"jpeg","ready":true}]});
+    let valid = |p: &Value, v: &Value| {
+        Job::new(week, p, serde_json::from_value(v.clone()).unwrap()).is_ok()
+    };
+    assert!(valid(&plan, &request));
+    plan["approved"] = json!(false);
+    assert!(!valid(&plan, &request));
+    plan["approved"] = json!(true);
+    request["kind"] = json!("makingof");
+    assert!(!valid(&plan, &request));
+    request["order"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"asset":"2","revision":"b"}));
+    assert!(valid(&plan, &request));
+    plan["choices"][1]["ready"] = json!(false);
+    assert!(!valid(&plan, &request));
+    for field in ["music", "effect", "path"] {
+        let mut v = request.clone();
+        v[field] = json!("example");
+        assert!(serde_json::from_value::<Request>(v).is_err());
+    }
+}
+
+fn synthetic(engine: &Engine) -> Config {
+    let catalog = engine.cache.join("source.sqlite");
+    let mut db = Catalog::open(&catalog).unwrap();
+    for (id, name, color) in [
+        (1, "1.jpg", "red"),
+        (2, "2.jpg", "blue"),
+        (3, "3.mp4", "green"),
+    ] {
+        let src = engine.cache.join(name);
+        let mut cmd = Command::new(engine.tools.join("ffmpeg"));
+        cmd.args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("color=c={color}:s=320x240:r=30:d=1"),
+        ]);
+        if id == 3 {
+            cmd.args(["-c:v", "libx264"]);
+        } else {
+            cmd.args(["-frames:v", "1"]);
+        }
+        assert!(cmd.arg(&src).status().unwrap().success());
+        let entry = format!("{}\0{name}\0", src.metadata().unwrap().len());
+        db.import(&format!("s{id}"), &inventory(entry.as_bytes()).unwrap())
+            .unwrap();
+        db.replace_moments(
+            id,
+            "test",
+            &[Moment {
+                start_ms: 0,
+                end_ms: 1000,
+                preview: vec![255, 216, id as u8, 255, 217],
+                transcript: String::new(),
+                labels: String::new(),
+                embedding: vec![1.0],
+            }],
+        )
+        .unwrap();
+    }
+    let trip = db
+        .save_trip(
+            &Trip {
+                id: 0,
+                version: 0,
+                name: "Test".into(),
+                offset: 0,
+                cover: None,
+                collections: BTreeSet::from(["s1".into(), "s2".into(), "s3".into()]),
+            },
+            None,
+        )
+        .unwrap();
+    Config {
+        library: db.studio_namespace().unwrap(),
+        trips: BTreeSet::from([trip]),
+        catalog,
+    }
+}
+
+#[tokio::test]
+async fn database_snapshots_renders() {
+    let Some(cinebase) = std::env::var_os("LIGHTDESK_TEST_CINEBASE") else {
+        return;
+    };
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(Engine {
+        cinebase: cinebase.into(),
+        cache: dir.path().canonicalize().unwrap(),
+        tools: std::env::var_os("LIGHTDESK_TEST_TOOLS").unwrap().into(),
+    });
+    let cfg = Arc::new(synthetic(&engine));
+    let scope = Extension(Some(cfg.clone()));
+    let (app, db, schema) = super::super::tests::db_fixture().await;
+    super::super::sync(&app, cfg.clone(), 1).await.unwrap();
+    db.execute("UPDATE archive_assets SET rights='allowed'", &[])
+        .await
+        .unwrap();
+    let week = "2027-01-04".parse().unwrap();
+    let update = |v: Value| {
+        planner::update(
+            State(app.clone()),
+            scope.clone(),
+            Path(week),
+            Json(serde_json::from_value(v).unwrap()),
+        )
+    };
+    let draft=update(json!({"version":"","change":{"action":"generate","settings":{"count":1,"language":"pl","goals":["print"],"pillars":["Test"]}}})).await.unwrap().0;
+    let plan=update(json!({"version":draft["version"],"change":{"action":"approve","fingerprint":draft["fingerprint"]}})).await.unwrap().0;
+    let request = |kind: &str, ids: &[&str]| {
+        let order: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let item = plan["choices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|a| a["asset"] == *id)
+                    .unwrap();
+                json!({"asset":item["asset"],"revision":item["revision"]})
+            })
+            .collect();
+        serde_json::from_value::<Request>(
+            json!({"kind":kind,"day":3,"version":plan["version"],"focus":50,"order":order}),
+        )
+        .unwrap()
+    };
+    let run = |spec| {
+        create(
+            State(app.clone()),
+            scope.clone(),
+            Path(week),
+            Extension(Some(engine.clone())),
+            Json(spec),
+        )
+    };
+    let original = engine.cache.join("2.jpg");
+    let backup = engine.cache.join("held.jpg");
+    std::fs::rename(&original, &backup).unwrap();
+    assert!(matches!(
+        run(request("carousel", &["2", "1"])).await,
+        Err(Error::Render)
+    ));
+    std::fs::rename(&backup, &original).unwrap();
+    for (kind, ids) in [
+        ("carousel", vec!["2", "1"]),
+        ("makingof", vec!["3", "1"]),
+        ("still", vec!["1"]),
+        ("story", vec!["1"]),
+        ("reel", vec!["1", "3"]),
+    ] {
+        let v = run(request(kind, &ids)).await.unwrap().0;
+        assert_eq!(v["reused"], false);
+        let retry = run(request(kind, &ids)).await.unwrap().0;
+        assert_eq!(retry["reused"], true);
+        assert_eq!(v["version"], retry["version"]);
+        let id = v["version"].as_str().unwrap().to_string();
+        let mut headers = HeaderMap::new();
+        headers.insert("range", "bytes=0-7".parse().unwrap());
+        let response = file(
+            State(app.clone()),
+            scope.clone(),
+            Path((week, id.clone(), "preview.mp4".into())),
+            headers,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(
+            &axum::body::to_bytes(response.into_body(), 8).await.unwrap()[4..],
+            b"ftyp"
+        );
+        let files = db
+            .query(
+                "SELECT name,bytes FROM creative_files WHERE version=$1 AND name<>'preview.mp4'",
+                &[&id],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            files.len(),
+            match kind {
+                "carousel" => 4,
+                "still" => 2,
+                _ => 3,
+            }
+        );
+        for f in files {
+            let name: &str = f.get(0);
+            let image: &[u8] = f.get(1);
+            // FFmpeg writes baseline JPEGs with dimensions in the SOF0 marker.
+            let marker = image.windows(2).position(|w| w == [255, 192]).unwrap();
+            let height = u16::from_be_bytes(image[marker + 5..marker + 7].try_into().unwrap());
+            let width = u16::from_be_bytes(image[marker + 7..marker + 9].try_into().unwrap());
+            assert_eq!(width, 1080);
+            assert_eq!(
+                height,
+                if name == "cover.jpg" {
+                    1920
+                } else if name.starts_with("square-") {
+                    1080
+                } else {
+                    1350
+                }
+            );
+        }
+        if kind == "carousel" {
+            let _ = select(
+                State(app.clone()),
+                scope.clone(),
+                Path((week, id.clone())),
+                Json(Pick {
+                    expected: String::new(),
+                }),
+            )
+            .await
+            .unwrap();
+            let rows = versions(&app, scope.clone(), week).await.unwrap();
+            assert_eq!(rows[0]["chosen"], true);
+            assert_eq!(rows[0]["request"]["order"][0]["asset"], "2");
+            assert!(
+                select(
+                    State(app.clone()),
+                    scope.clone(),
+                    Path((week, id)),
+                    Json(Pick {
+                        expected: String::new()
+                    })
+                )
+                .await
+                .is_err()
+            );
+        }
+    }
+    let visible = || versions(&app, scope.clone(), week);
+    assert_eq!(visible().await.unwrap().len(), 5);
+    db.execute(
+        "UPDATE archive_assets SET rights='blocked' WHERE asset=2",
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(visible().await.unwrap().len(), 4);
+    db.execute(
+        "UPDATE archive_assets SET revision='new' WHERE asset=1",
+        &[],
+    )
+    .await
+    .unwrap();
+    assert!(visible().await.unwrap().is_empty());
+    let _ = super::super::forget(State(app), scope, Path(1), "FORGET".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        db.query_one("SELECT count(*) FROM creative_files", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        0
+    );
+    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}

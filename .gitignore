@@ -27,3 +27,4 @@ lightdesk-history*.json
 lightdesk-week-*.json
 cinebase.json
 *.sqlite*
+renderer.json

@@ -107,3 +107,25 @@ CREATE TABLE IF NOT EXISTS weekly_plans (
   approval text,
   PRIMARY KEY (library, monday)
 );
+
+CREATE TABLE IF NOT EXISTS creative_versions (
+  library text NOT NULL,
+  monday date NOT NULL,
+  day smallint NOT NULL,
+  plan_version text NOT NULL,
+  trips bigint[] NOT NULL,
+  job text NOT NULL UNIQUE,
+  version text PRIMARY KEY,
+  request text NOT NULL,
+  chosen boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (library,monday) REFERENCES weekly_plans ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS creative_week ON creative_versions(library,monday,plan_version);
+CREATE UNIQUE INDEX IF NOT EXISTS creative_pick ON creative_versions(library,monday,day) WHERE chosen;
+CREATE TABLE IF NOT EXISTS creative_files (
+  version text REFERENCES creative_versions ON DELETE CASCADE,
+  name text NOT NULL,
+  bytes bytea NOT NULL,
+  PRIMARY KEY(version,name)
+);

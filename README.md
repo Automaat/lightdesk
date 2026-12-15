@@ -140,6 +140,37 @@ Use `GET /api/plan/{YYYY-MM-DD}` with a Monday. The response includes `version`,
 
 Other changes take a zero-based `day` (Monday is 0). Use `move` with `to`, `language` with `language`, `replace` with the selected `asset` and `revision`, or `remove`. Reserve `approve` with the reviewed `fingerprint` for explicit human approval. A stale plan version or approval conflict returns 409. As with the archive API, local processes are trusted.
 
+## Cinebase previews
+
+Review a week in **Plan tygodnia**, confirm usage rights and approve the plan for creative preparation. Expand **Podglądy i warianty** on a card. Select a format, order additional ready assets, adjust horizontal focus and click **Przygotuj w Cinebase**. Compare crops and select a version for further work. This step never publishes to Instagram.
+
+- A still uses one photo. A carousel uses 2–10 photos in the selected order, with the cover first. Both include 1080 × 1350 and 1080 × 1080 JPEG variants for each slide.
+- A reel or story accepts 1–10 inputs. A making-of cut requires one or more clips followed by a single photo. That photo becomes its cover. Moving formats include a 1080 × 1920 cover and portrait and square alternatives.
+- Cinebase renders a silent 9:16 HD review MP4, including a slideshow for photos. Each shot starts at zero. Photos last three seconds and clips run up to four seconds. FFmpeg derives JPEG crops from the selected cached inputs. Verify framing, color and image quality before using anything publicly. Review copies use proxies and indexed exports. Original audio and music are excluded. Add licensed audio, interactive stickers and platform-only effects manually.
+
+### Private setup
+
+Install a trusted Cinebase CLI with [v1 render support](https://github.com/Automaat/cinebase/blob/7fb93f6df83d7d05117bcd33c232dcf3c4e0795f/EDITING.md#draft-and-render) and FFmpeg with ffprobe, libx264 and AAC. Put absolute paths in `~/.config/lightdesk/renderer.json` with mode 600 and restart Lightdesk.
+
+```json
+{
+  "cinebase": "/private/bin/cinebase",
+  "cache": "/private/studio/Cache",
+  "tools": "/private/bin"
+}
+```
+
+Use the canonical cache directory belonging to the configured catalog. It must contain the matching `ID.mp4` proxies and `ID.jpg` camera JPEGs. Lightroom images come from the read-only export index. The tools directory contains ffmpeg and ffprobe. The CLI runs against a temporary catalog built from just the selected media. One local job runs at a time. Allow up to 2 GiB for cached inputs plus working space. Each completed bundle adds up to 128 MiB to private PostgreSQL storage.
+
+Lightdesk checks the catalog before and after rendering and validates the plan again before storing the results. Identical retries reuse the stored bundle. Source identification inherits the archive fingerprint limits. Refresh the archive after media changes. Only current versions with all sources still allowed appear in the panel. Editing or reapproving the plan changes its version. Older bundles remain private until you forget their trip or erase history. Forgetting a trip also removes variants that used the trip for an additional slide.
+
+### Render API
+
+- `GET /api/plan/{monday}/renders` returns renderer availability and accessible versions. To render, POST to the same URL with the current approved plan's string `version`, zero-based `day`, `kind` (`still`, `carousel`, `reel`, `story`, `makingof`), integer `focus` (0–100) and `order` (an array of string `asset` and `revision` pairs from ready choices). Include the planned capture. All writes require `X-Lightdesk: 1`.
+- The request waits for the local process. Failed jobs leave no partial version. A retry of the same request is safe. Version IDs bind the ordered inputs, review decisions, plan version and output hashes.
+- Append `/{version}/preview.mp4`, `/{version}/cover.jpg` (moving formats), `/{version}/portrait-1.jpg` or `/{version}/square-1.jpg` to fetch an artifact. Slides start at 1. Single byte ranges are supported for playback.
+- POST to `/api/plan/{monday}/renders/{version}` with `expected` set to the currently chosen version ID, or an empty string for the first choice. A changed plan, stale version or conflicting choice requires another review.
+
 ## Instagram Login
 
 The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). Lightdesk asks for `instagram_business_basic` and `instagram_business_manage_insights` only. Test app roles and production access separately.
@@ -177,6 +208,7 @@ As an alternative, store the numeric Instagram user ID in `~/.config/lightdesk/i
 ## Development
 
 - `mise run ci` checks workflow syntax, Rust formatting, Clippy, tests, web formatting, type diagnostics and the static build.
+- To include the synthetic render tests locally, set `LIGHTDESK_TEST_CINEBASE` to the CLI path and `LIGHTDESK_TEST_TOOLS` to the directory containing ffmpeg and ffprobe. CI installs the pinned CLI and uses generated color frames only.
 - `mise run db-test` exercises the real PostgreSQL schema after setup. CI enables it via `LIGHTDESK_DB_TEST` using an ephemeral database. The test creates and removes its own isolated schema.
 - `mise run build` builds the static site and release executable. Run the binary from a directory containing `web/build`.
 - Local API reads use `GET /api/report` and `GET /api/demo`. Send CSV or JSON as the raw body of `POST /api/import`. Use `POST /api/sync` for a configured account. Writes require `X-Lightdesk: 1`.
