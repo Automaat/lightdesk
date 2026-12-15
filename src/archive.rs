@@ -1,5 +1,6 @@
 mod curation;
 mod planner;
+pub(crate) mod renders;
 mod source;
 use crate::{App, Error};
 use axum::{
@@ -16,8 +17,9 @@ use std::sync::Arc;
 type Scope = Extension<Option<Arc<Config>>>;
 type Reply = Result<Json<Value>, Error>;
 
-pub fn routes(config: Option<Config>) -> Router<App> {
+pub fn routes(config: Option<Config>, renderer: Option<renders::Engine>) -> Router<App> {
     Router::new()
+        .merge(renders::routes(renderer))
         .route("/api/archive", get(trips))
         .route("/api/plan/{week}", get(planner::read).post(planner::update))
         .route("/api/shortlist", get(curation::shortlist))
@@ -271,6 +273,11 @@ async fn forget(
     }
     let mut db = app.connect().await?;
     let tx = db.transaction().await?;
+    tx.execute(
+        "DELETE FROM creative_versions WHERE library=$1 AND $2=ANY(trips)",
+        &[&cfg.library, &trip],
+    )
+    .await?;
     tx.execute(
         "DELETE FROM weekly_plans WHERE library=$1 AND $2=ANY(trips)",
         &[&cfg.library, &trip],

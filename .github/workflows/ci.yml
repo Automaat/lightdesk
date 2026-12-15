@@ -36,4 +36,12 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
       - run: rustup component add clippy rustfmt
+      - name: Install local render tools for synthetic tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          cargo install --locked --debug --root "$RUNNER_TEMP/renderer" --git https://github.com/Automaat/cinebase --rev 7fb93f6df83d7d05117bcd33c232dcf3c4e0795f cinebase
       - run: mise run ci
+        env:
+          LIGHTDESK_TEST_CINEBASE: ${{ runner.temp }}/renderer/bin/cinebase
+          LIGHTDESK_TEST_TOOLS: /usr/bin

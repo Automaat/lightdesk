@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Creative from "./Creative.svelte";
   const goals = {
     growth: "Zasięg",
     engagement: "Rozmowa",
@@ -363,6 +364,16 @@
                     >Usuń z planu</button
                   >{/if}
               </div>
+              {#if plan.approved}
+                {#key week + ":" + plan.version + ":" + s.day}
+                  <Creative
+                    {week}
+                    version={plan.version}
+                    slot={s}
+                    choices={plan.choices}
+                  />
+                {/key}
+              {/if}
             </article>
           {/each}
           <div class="finish">

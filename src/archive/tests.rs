@@ -219,7 +219,7 @@ async fn check_curation(app: &App, cfg: &Arc<Config>) {
     let _ = save(1, 4, "normal", "Żagle").await.unwrap();
 }
 
-async fn db_fixture() -> (App, tokio_postgres::Client, String) {
+pub(super) async fn db_fixture() -> (App, tokio_postgres::Client, String) {
     let mut db = crate::database().unwrap();
     let schema = format!("archive_{}", Utc::now().timestamp_micros());
     db.options(format!("-c search_path={schema}"));
@@ -481,11 +481,14 @@ async fn database_snapshots_planner() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/api/plan", listener.local_addr().unwrap());
     let week = format!("{base}/2027-01-04");
-    let router = routes(Some(Config {
-        library: cfg.library.clone(),
-        catalog: cfg.catalog.clone(),
-        trips: cfg.trips.clone(),
-    }))
+    let router = routes(
+        Some(Config {
+            library: cfg.library.clone(),
+            catalog: cfg.catalog.clone(),
+            trips: cfg.trips.clone(),
+        }),
+        None,
+    )
     .with_state(app.clone());
     let task = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();

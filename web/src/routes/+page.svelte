@@ -70,7 +70,7 @@
     if (
       action === "erase" &&
       !confirm(
-        "Usunąć całą lokalną historię, plany, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+        "Usunąć całą lokalną historię, plany, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
       )
     )
       return;

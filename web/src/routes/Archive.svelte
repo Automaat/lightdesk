@@ -335,7 +335,7 @@
   function forget() {
     if (
       confirm(
-        "Usunąć z Lightdesk miniatury, decyzje, powiązania i plany tygodniowe zawierające ten wyjazd? Pliki w Cinebase pozostaną bez zmian.",
+        "Usunąć z Lightdesk miniatury, decyzje, powiązania, podglądy i plany tygodniowe zawierające ten wyjazd? Pliki w Cinebase pozostaną bez zmian.",
       )
     )
       void load(trip, "forget", "FORGET");

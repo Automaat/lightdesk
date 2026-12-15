@@ -43,6 +43,7 @@ enum Error {
     Archive,
     Plan,
     PlanChanged,
+    Render,
     Stale,
 }
 impl IntoResponse for Error {
@@ -72,6 +73,10 @@ impl IntoResponse for Error {
             Self::Plan => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź tydzień, ustawienia planu i dostępność materiałów.",
+            ),
+            Self::Render => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Nie udało się przygotować podglądu. Sprawdź Cinebase, FFmpeg i kopie materiałów. Możesz ponowić próbę.",
             ),
             Self::PlanChanged => (
                 StatusCode::CONFLICT,
@@ -333,7 +338,10 @@ async fn main() -> Result<()> {
         .route("/api/demo", get(demo))
         .route("/api/import", post(import))
         .merge(sync::routes())
-        .merge(archive::routes(archive::Config::load()?))
+        .merge(archive::routes(
+            archive::Config::load()?,
+            archive::renders::Engine::load()?,
+        ))
         .route(
             "/example.csv",
             get(|| async {

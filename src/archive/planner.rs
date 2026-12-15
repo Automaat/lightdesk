@@ -384,6 +384,7 @@ impl Plan {
             .map(|a| {
                 json!({
                     "asset":a.asset,"revision":a.revision,"trip":a.trip,"kind":a.kind,
+                    "decisions":[a.curation_version,a.rights_version],
                     "ready":a.ready,"topic":a.topic,"place":a.place,"used":a.uses>0||pool.reused(a)
                 })
             })
