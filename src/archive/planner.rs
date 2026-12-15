@@ -442,6 +442,7 @@ async fn access(app: App, scope: Scope, week: NaiveDate, request: Option<Request
     let mut db = app.connect().await?;
     let tx = db
         .build_transaction()
+        .read_only(request.is_none())
         .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
         .start()
         .await?;

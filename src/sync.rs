@@ -405,6 +405,7 @@ async fn erase(State(app): State<App>, body: String) -> Result<Json<Value>, Erro
 async fn export(State(app): State<App>) -> Result<impl axum::response::IntoResponse, Error> {
     let db = app.connect().await?;
     let query = "SELECT json_build_object(
+        'agent_reads',ARRAY(SELECT json_build_object('time',recorded_at,'tool',tool,'count',result_count) FROM agent_reads ORDER BY id),
         'experiments',ARRAY(SELECT json_build_object('id',id::text,'created',created,'updated',updated,'design',design::json,'cohorts',cohorts::json) FROM experiments ORDER BY id),
         'posts',ARRAY(SELECT row_to_json(s) FROM (SELECT p.account_id,m.* FROM snapshots m CROSS JOIN profile p ORDER BY observed_at,media_id) s),
         'followers',ARRAY(SELECT row_to_json(h) FROM account_history h ORDER BY observed_at),

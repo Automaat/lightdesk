@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS instagram (
   CHECK ((credential IS NULL) = (expires_at IS NULL))
 );
 INSERT INTO instagram DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS agent_reads (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner boolean NOT NULL DEFAULT true REFERENCES instagram(one) ON DELETE CASCADE,
+  recorded_at timestamptz NOT NULL DEFAULT now(),
+  tool text NOT NULL CHECK (tool IN ('insights','search_library','weekly_plan')),
+  result_count integer CHECK (result_count BETWEEN 0 AND 20)
+);
 CREATE TABLE IF NOT EXISTS account_history (
   observed_at timestamptz PRIMARY KEY,
   followers bigint

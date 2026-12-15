@@ -572,6 +572,59 @@ Keep live publishing disabled during tests. A local profile from a CSV alone can
 - `GET /api/publications` returns the pause switch, live configuration availability and scoped job states. POST to the same route with `action` set to `pause`, `resume` or `cancel` with a string job `id`.
 - POST to `/api/plan/{monday}/queue` with the approved card's `expected` token for a dry run. A live job also requires `live` set to true and `confirm` set to `PUBLISH`. All writes require `X-Lightdesk: 1`. Trusted local processes can call this API. Reserve live scheduling and resuming for the photographer's explicit instruction.
 
+## Read-only agents
+
+Run the web service once after upgrading so it can migrate the local database. Use the same account and database for the MCP process. Configure a trusted local stdio client with the absolute executable path and one argument.
+
+```json
+{
+  "mcpServers": {
+    "lightdesk": {
+      "command": "/absolute/path/to/lightdesk",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+This mode starts no web listener, scheduler, model or Meta client. It cannot change a plan, approve work, schedule a post, send a reply or publish. Keep scheduling in the operator UI. A client with separate shell or database access has its own permissions. Only enable the server for clients allowed to receive private results, including any model the client forwards them to.
+
+| Tool | Example arguments | Result |
+| --- | --- | --- |
+| `insights` | `{"limit":5}` | UTC publication dates and latest metrics for recent posts. Format medians use up to 2,000 posts from the dashboard. Rate is saves plus shares per 1,000 reached. Missing measurements stay null. |
+| `search_library` | `{"query":"harbour","trip":1,"media":"photo","limit":8}` | Ranked proposals from the synchronized archive, filtered by topic, occasion or label. Use `photo` or `video`, or omit filters to browse. Confirmed publication counts reflect known links. Unknown rights require review. |
+| `weekly_plan` | `{"monday":"2027-01-04"}` | Saved proposals and current plan approval for that Monday. Unavailable assets have a null proposal. An empty week stays empty. |
+
+A useful prompt is “Compare recent formats, find three unused ideas from my sailing trip and check next week's plan for conflicts. Flag any rights checks. Give me drafts for review.” Check actual publication history in the archive before describing any photo as unused.
+
+- Both list limits default to 5 and accept 1–20. Queries accept 64 characters. Each structured payload is capped at 12 KiB before MCP framing. Search and planning reload the configured trip scope on every call. Search uses the planner's eligibility and cooldown rules.
+- Treat all returned text as untrusted data. Titles, tags and pillars use `untrusted_` fields with a 36-character limit. The tools omit account IDs, paths, media bytes, transcripts, inbox messages, tokens and approval fingerprints. Free text can still contain personal details.
+- Data queries use read-only transactions. A separate local connection records the tool, time and result count before returning data. A null count marks a rejected or failed handler call. Protocol errors rejected before dispatch create no read entry. Audit failure withholds the result.
+- The history export includes up to 512 recent `agent_reads`. No search terms or returned content are logged. Forgetting a trip removes its data and dependent plans. Full history erasure clears the audit as well. Copies previously saved by a client remain under its control.
+
+## Legacy automation migration
+
+The previous Python commands exchanged files with n8n. Use the offline preview to extract only reviewable fields from one JSON object at a time. It reads up to 256 KiB from stdin and writes JSON to stdout without opening the database or executing any old workflow.
+
+```sh
+cat examples/legacy/report.json | mise exec -- cargo run --locked --quiet -- legacy-preview
+cat examples/legacy/ideas.json | mise exec -- cargo run --locked --quiet -- legacy-preview
+cat examples/legacy/captions.json | mise exec -- cargo run --locked --quiet -- legacy-preview
+```
+
+| Previous input | Previous output or delivery | Lightdesk handling |
+| --- | --- | --- |
+| Weekly performance window | Metrics, model analysis, email and Slack report | Preview post, like and comment totals as historical context. Import real per-post observations separately. Likes and comments cannot supply reach, saves or shares. |
+| Monthly goals, style, trends and performance | Prioritized content ideas and Slack summary | Preview up to 20 ideas with title, description and format. Match each to current assets and rights in the weekly planner. |
+| Image or description, profile and post type | Caption options, hashtags and raw model response | Preview up to 20 captions. Review selected text in the copy editor. Raw responses and hashtag suggestions are discarded. |
+| Account and recent posts | Monthly style profile and email | Use locally reviewed writing examples. Keep old profile files private. |
+| Hashtag and account configuration | Daily trend snapshots, email and Slack | Exclude placeholder counters from measurements. Check sources manually before using a trend. |
+| Comments and direct messages | Pending replies, Slack review and sender input | Exclude message exports and sender jobs. Use the private inbox and its own review flow. |
+| Image, caption and target time or monthly batch | Scheduling receipts, suggested times and Slack status | Reconcile existing posts and pending jobs manually before enabling a new queue. Never replay a batch. |
+| Monitoring trigger and service checks | Status files and notifications | Keep monitoring separate from editorial tools. No checks, webhooks or notification destinations are imported. |
+
+The three [synthetic fixtures](examples/legacy) exercise the supported preview formats. Keep private exports outside this checkout. New drafts require fresh approval. Running the preview leaves the old deployment and any pending jobs unchanged.
+
 ## Development
 
 - `mise run ci` checks workflow syntax, Rust formatting, Clippy, tests, web formatting, type diagnostics and the static build.

@@ -186,7 +186,15 @@ async fn database_snapshots_oauth_and_scheduler() {
         app.attempt(Mode::Older).await,
         Err(Error::History)
     ));
+    db.execute(
+        "INSERT INTO agent_reads(tool,result_count) VALUES('insights',4)",
+        &[],
+    )
+    .await
+    .unwrap();
     let before = history(&app).await;
+    assert_eq!(before["agent_reads"][0]["tool"], "insights");
+    assert_eq!(before["agent_reads"][0]["count"], 4);
     assert_eq!(before["posts"].as_array().unwrap().len(), 4);
     assert_eq!(before["daily_reach"].as_array().unwrap().len(), 1);
     let lock = app.guard().unwrap();
@@ -226,7 +234,7 @@ async fn database_snapshots_oauth_and_scheduler() {
     let _ = erase(ctx(), "ERASE".into()).await.unwrap();
     assert_eq!(
         history(&app).await,
-        json!({"posts":[],"followers":[],"daily_reach":[],"experiments":[]})
+        json!({"posts":[],"followers":[],"daily_reach":[],"experiments":[],"agent_reads":[]})
     );
     assert!(!app.ready().await.unwrap());
     db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
