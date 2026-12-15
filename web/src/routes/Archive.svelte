@@ -49,7 +49,10 @@
     offline: boolean;
     assets: Asset[];
   };
-  let { posts }: { posts: Post[] } = $props();
+  let {
+    posts,
+    inspect,
+  }: { posts: Post[]; inspect?: { trip: string; asset: string } } = $props();
   let trips = $state<string[]>([]),
     trip = $state(""),
     data = $state<Index>(),
@@ -243,8 +246,15 @@
     void fetchJSON("/api/archive")
       .then(async (v) => {
         trips = v.trips;
-        if (trips.length) await load(trips[0]);
-        else busy = false;
+        if (trips.length) {
+          await load(
+            inspect && trips.includes(inspect.trip) ? inspect.trip : trips[0],
+          );
+          const item = all.find(
+            (a) => a.asset === inspect?.asset && a.trip === inspect?.trip,
+          );
+          if (item) openAsset(item);
+        } else busy = false;
       })
       .catch(() => {
         busy = false;
@@ -325,7 +335,7 @@
   function forget() {
     if (
       confirm(
-        "Usunąć z Lightdesk miniatury, decyzje i powiązania tego wyjazdu? Pliki w Cinebase pozostaną bez zmian.",
+        "Usunąć z Lightdesk miniatury, decyzje, powiązania i plany tygodniowe zawierające ten wyjazd? Pliki w Cinebase pozostaną bez zmian.",
       )
     )
       void load(trip, "forget", "FORGET");

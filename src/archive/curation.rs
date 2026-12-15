@@ -16,7 +16,7 @@ pub(super) struct Edit {
     occasion: String,
 }
 
-fn valid_tag(s: &str) -> bool {
+pub(super) fn valid_tag(s: &str) -> bool {
     s.chars().count() <= 60
         && (s.is_empty()
             || (s.chars().any(char::is_alphabetic)
@@ -108,15 +108,15 @@ impl Options {
 }
 
 #[derive(Serialize, Default)]
-struct Item {
-    trip: String,
-    asset: String,
-    revision: String,
-    kind: String,
+pub(super) struct Item {
+    pub(super) trip: String,
+    pub(super) asset: String,
+    pub(super) revision: String,
+    pub(super) kind: String,
     captured_ms: Option<i64>,
     duration_ms: i64,
     event: Option<String>,
-    labels: Vec<String>,
+    pub(super) labels: Vec<String>,
     edits: Vec<String>,
     present: bool,
     offline: bool,
@@ -124,22 +124,24 @@ struct Item {
     changed: bool,
     eligible: bool,
     pending: bool,
-    uses: usize,
+    pub(super) uses: usize,
     unpublished: bool,
     repeat: bool,
     publications: BTreeSet<String>,
-    links: Vec<Value>,
+    pub(super) links: Vec<Value>,
     disposition: String,
-    topic: String,
-    place: String,
-    occasion: String,
-    curation_version: i32,
+    pub(super) topic: String,
+    pub(super) place: String,
+    pub(super) occasion: String,
+    pub(super) curation_version: i32,
+    #[serde(skip)]
+    pub(super) rights_version: i64,
     last_published: Option<DateTime<Utc>>,
     cooldown_until: Option<DateTime<Utc>>,
     cooling: bool,
-    ready: bool,
-    score: i32,
-    reasons: Vec<String>,
+    pub(super) ready: bool,
+    pub(super) score: i32,
+    pub(super) reasons: Vec<String>,
 }
 
 pub(super) async fn shortlist(
@@ -180,13 +182,42 @@ pub(super) async fn shortlist(
     let offline: bool = status.get(1);
     let cached: i64 = status.get(2);
 
-    let mut usage = Usage::read(&tx, &cfg.library, &selected, &allowed).await?;
+    let assets = load(&tx, &cfg.library, &selected, &allowed, &options, now).await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({"trip":options.trip.map(|t|t.to_string()),"refreshed":refreshed,"offline":offline,
+        "cached":cached,"month":month,"days":days,"assets":assets}),
+    ))
+}
+
+pub(super) async fn candidates(
+    tx: &tokio_postgres::Transaction<'_>,
+    library: &str,
+    trips: &[i64],
+) -> Result<Vec<Item>, Error> {
+    let options = Options {
+        mode: Mode::Series,
+        ..Options::default()
+    };
+    load(tx, library, trips, trips, &options, Utc::now()).await
+}
+
+async fn load(
+    tx: &tokio_postgres::Transaction<'_>,
+    library: &str,
+    selected: &[i64],
+    allowed: &[i64],
+    options: &Options,
+    now: DateTime<Utc>,
+) -> Result<Vec<Item>, Error> {
+    let days = options.days.unwrap_or(90);
+    let month = options.month.unwrap_or(now.month());
+    let mut usage = Usage::read(tx, library, selected, allowed).await?;
     let sql = "SELECT asset,revision,kind,captured,duration_ms,event_id,labels,edits,present,rights,changed,
-        trip,offline,disposition,topic,place,occasion,curation_version
+        trip,offline,disposition,topic,place,occasion,curation_version,rights_version
         FROM archive_assets JOIN archive_sync USING(library,trip)
         WHERE library=$1 AND trip=ANY($2) ORDER BY present DESC,kind,asset";
-    let rows = tx.query(sql, args).await?;
-    tx.commit().await?;
+    let rows = tx.query(sql, &[&library, &selected]).await?;
     let mut assets = Vec::with_capacity(rows.len());
     for row in rows {
         let mut item = usage.item(row);
@@ -195,11 +226,8 @@ pub(super) async fn shortlist(
             assets.push(item);
         }
     }
-    rank(&mut assets, &options, month);
-    Ok(Json(
-        json!({"trip":options.trip.map(|t|t.to_string()),"refreshed":refreshed,"offline":offline,
-        "cached":cached,"month":month,"days":days,"assets":assets}),
-    ))
+    rank(&mut assets, options, month);
+    Ok(assets)
 }
 
 #[derive(Default)]
@@ -307,6 +335,7 @@ impl Usage {
             place: row.get("place"),
             occasion: row.get("occasion"),
             curation_version: row.get("curation_version"),
+            rights_version: row.get("rights_version"),
             last_published,
             ..Item::default()
         }

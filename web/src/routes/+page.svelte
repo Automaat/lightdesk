@@ -3,6 +3,9 @@
   import "./desk.css";
   import Weekly from "./Weekly.svelte";
   import Archive from "./Archive.svelte";
+  import Planner from "./Planner.svelte";
+  let planWeek = $state("");
+  let inspect = $state<{ trip: string; asset: string }>();
   let view = $state("overview");
 
   type Post = {
@@ -67,7 +70,7 @@
     if (
       action === "erase" &&
       !confirm(
-        "Usunąć całą lokalną historię, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+        "Usunąć całą lokalną historię, plany, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
       )
     )
       return;
@@ -131,7 +134,7 @@
     error = $state(""),
     message = $state(""),
     filter = $state(""),
-    input: HTMLInputElement;
+    input = $state<HTMLInputElement>();
   let items = $derived(report?.posts ?? []),
     groups = $derived(report?.groups ?? []);
   let selected = $derived(items.filter((p) => !filter || p.format === filter));
@@ -194,6 +197,7 @@
     }
   }
   async function upload() {
+    if (!input) return;
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
@@ -252,26 +256,35 @@
       <small
         >{view === "archive"
           ? "Cinebase / Materiały"
-          : "Instagram / Analityka"}</small
+          : view === "plan"
+            ? "Instagram / Redakcja"
+            : "Instagram / Analityka"}</small
       >
-      <h1>{view === "archive" ? "Archiwum" : "Twoje publikacje"}</h1>
+      <h1>
+        {view === "archive"
+          ? "Archiwum"
+          : view === "plan"
+            ? "Plan tygodnia"
+            : "Twoje publikacje"}
+      </h1>
     </div>
-    <div class="buttons">
-      {#if account?.connected}<button
-          disabled={busy}
-          onclick={() => request("sync", "")}>Pobierz z Meta</button
-        >{/if}
-      <input
-        hidden
-        type="file"
-        accept=".csv,.json"
-        bind:this={input}
-        onchange={upload}
-      />
-      <button class="primary" disabled={busy} onclick={() => input.click()}
-        >↑ &nbsp; Importuj dane</button
-      >
-    </div>
+    {#if view !== "plan"}<div class="buttons">
+        {#if account?.connected}<button
+            disabled={busy}
+            onclick={() => request("sync", "")}>Pobierz z Meta</button
+          >{/if}
+        <input
+          hidden
+          type="file"
+          accept=".csv,.json"
+          bind:this={input}
+          onchange={upload}
+        />
+        <button class="primary" disabled={busy} onclick={() => input?.click()}
+          >↑ &nbsp; Importuj dane</button
+        >
+      </div>
+    {/if}
   </div>
   {#if busy}<p role="status">Pobieram dane…</p>{/if}
   {#if error}<p class="error" role="alert">
@@ -369,7 +382,7 @@
         </div>
       </details>
     {/if}
-    {#if report.sample && view !== "archive"}
+    {#if report.sample && view !== "archive" && view !== "plan"}
       <div class="banner">
         <span
           ><strong>Tryb demonstracyjny.</strong> To przykładowe publikacje. Zaimportuj
@@ -387,11 +400,25 @@
       >
       <button
         aria-pressed={view === "archive"}
-        onclick={() => (view = "archive")}>Archiwum</button
+        onclick={() => {
+          inspect = undefined;
+          view = "archive";
+        }}>Archiwum</button
+      >
+      <button aria-pressed={view === "plan"} onclick={() => (view = "plan")}
+        >Plan tygodnia</button
       >
     </nav>
     {#if view === "archive"}
-      <Archive posts={report.sample ? [] : items} />
+      <Archive posts={report.sample ? [] : items} {inspect} />
+    {:else if view === "plan"}
+      <Planner
+        bind:week={planWeek}
+        review={(item) => {
+          inspect = item;
+          view = "archive";
+        }}
+      />
     {:else if view === "weekly"}
       {#key report.sample}
         <Weekly sample={report.sample} revision={report} />

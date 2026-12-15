@@ -109,6 +109,37 @@ Choose a trip or **Wszystkie wyjazdy** to compare synced trips. **Cała lista** 
 - Agents may propose a link via `POST /api/archive/{trip}/review` with JSON fields `asset` (string), `revision`, `kind` (`publication` or `portfolio`), `target` (string), `action` (`suggest`) and `expected` (empty for a new proposal). A portfolio ID permits letters, digits, hyphens and underscores up to 80 characters. Reserve confirmations and rights decisions for human review in the dashboard. The local API trusts processes on this machine. Stale decisions return 409.
 - All writes require `X-Lightdesk: 1`. No external publishing or cloud image analysis runs during archive review.
 
+## Weekly planning
+
+Open **Plan tygodnia** after syncing at least one trip. The first view starts next Monday in your local calendar. Select 1–7 posts, a default language (Polish or English), up to 12 comma-separated pillars and one or more objectives. **Zaproponuj tydzień** saves a local draft. A new week inherits settings from the most recent accessible plan in the preceding 12 weeks.
+
+- The six starter pillars cover adventure, sailing, landscape, education, behind the scenes and personal stories. Edit the list to suit the trip. The local rules rotate pillars and growth, engagement, print and licensing objectives. Each proposal includes a creative prompt, supporting evidence and a warning when a topic is unverified. Language denotes the intended copy language. Editorial guidance stays in Polish.
+- The planner uses the archive's 90-day reuse interval at planning time, avoids repeated captures and matching revision fingerprints within a week, and prioritizes ready work. It checks earlier drafts and approved plans from the preceding 12 weeks, displays reuse warnings and reserves photos for print. A sparse archive can yield fewer items than requested. Confirm commercial rights separately.
+- Select a thumbnail to review permissions in **Archiwum**, then return to **Plan tygodnia**. Moving to an occupied day swaps the two posts. Change a language, replace a capture or remove an item directly on its card. Regenerating replaces this week's draft.
+- **Zatwierdź cały plan** requires a current, ready version of every capture. Changes to the draft clear approval. Lightdesk checks the reviewed cards against current evidence whenever it reads the plan. A changed revision or permission decision requires fresh review. Refresh after a conflict. Approval is for creative preparation only. It never schedules a post or grants publishing rights.
+- Plans are private to the configured library. A plan with a trip outside the permitted scope is inaccessible. Forgetting a trip deletes each weekly plan that uses it, including mixed-trip plans. Full history erasure removes all plans.
+
+### Local planner API
+
+Use `GET /api/plan/{YYYY-MM-DD}` with a Monday. The response includes `version`, `settings`, `cards`, `choices` and the current approval state. Agents can propose a draft by sending a POST to the same URL with `X-Lightdesk: 1` and the latest string version (empty for a new plan).
+
+```json
+{
+  "version": "",
+  "change": {
+    "action": "generate",
+    "settings": {
+      "count": 4,
+      "language": "pl",
+      "pillars": ["Żeglarstwo", "Krajobraz", "Kulisy"],
+      "goals": ["growth", "engagement", "print", "licensing"]
+    }
+  }
+}
+```
+
+Other changes take a zero-based `day` (Monday is 0). Use `move` with `to`, `language` with `language`, `replace` with the selected `asset` and `revision`, or `remove`. Reserve `approve` with the reviewed `fingerprint` for explicit human approval. A stale plan version or approval conflict returns 409. As with the archive API, local processes are trusted.
+
 ## Instagram Login
 
 The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). Lightdesk asks for `instagram_business_basic` and `instagram_business_manage_insights` only. Test app roles and production access separately.

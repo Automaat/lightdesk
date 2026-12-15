@@ -1,0 +1,609 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  const goals = {
+    growth: "Zasięg",
+    engagement: "Rozmowa",
+    print: "Odbitki",
+    licensing: "Licencje",
+  };
+  type Goal = keyof typeof goals;
+  type Ref = { asset: string; trip: string; revision: string };
+  type Choice = Ref & {
+    topic: string;
+    place: string;
+    kind: string;
+    ready: boolean;
+    used: boolean;
+  };
+  type Slot = Ref & {
+    day: number;
+    goal: Goal;
+    pillar: string;
+    language: string;
+  };
+  type Card = {
+    slot: Slot;
+    date: string;
+    brief: string;
+    why: string[];
+    warnings: string[];
+    ready: boolean;
+    kind: string | null;
+  };
+  type Plan = {
+    version: string;
+    cards: Card[];
+    choices: Choice[];
+    ready: boolean;
+    approved: boolean;
+    invalidated: boolean;
+    fingerprint: string;
+    settings: {
+      count: number;
+      goals: Goal[];
+      pillars: string[];
+      language: string;
+    } | null;
+  };
+  let {
+    week = $bindable(),
+    review,
+  }: { week: string; review: (a: Ref) => void } = $props();
+  let data = $state<Plan>(),
+    busy = $state(false),
+    error = $state(""),
+    connected = $state(false);
+  let count = $state(4),
+    language = $state("pl"),
+    focus = $state(Object.keys(goals) as Goal[]),
+    topics = $state(
+      "Przygoda, Żeglarstwo, Krajobraz, Edukacja, Kulisy, Osobiste",
+    );
+  let picker: HTMLDialogElement,
+    replacing = $state<Slot>(),
+    search = $state(""),
+    limit = $state(18);
+  const days = [
+    "Poniedziałek",
+    "Wtorek",
+    "Środa",
+    "Czwartek",
+    "Piątek",
+    "Sobota",
+    "Niedziela",
+  ];
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  function shift(date: string, n: number) {
+    const d = new Date(date);
+    d.setUTCDate(d.getUTCDate() + n);
+    return iso(d);
+  }
+  const display = (s: string) =>
+    new Date(s).toLocaleDateString("pl-PL", {
+      timeZone: "UTC",
+      day: "numeric",
+      month: "short",
+    });
+  const preview = (a: Ref) =>
+    "/api/archive/" + a.trip + "/preview/" + a.asset + "/" + a.revision;
+  const kind = (k: string) => (k === "video" ? "Rolka" : "Zdjęcie");
+  let alternatives = $derived(
+    data?.choices.filter((a) => {
+      const slot = replacing;
+      if (
+        !slot ||
+        (slot.goal === "print" && a.kind === "video") ||
+        data?.cards.some(
+          (c) =>
+            c.slot.revision === a.revision ||
+            (c.slot.day !== slot.day && c.slot.asset === a.asset),
+        )
+      )
+        return false;
+      return [a.asset, a.topic, a.place, kind(a.kind)].some((v) =>
+        v.toLowerCase().includes(search.trim().toLowerCase()),
+      );
+    }) ?? [],
+  );
+  async function load(date: string, change?: object) {
+    if (busy) return;
+    busy = true;
+    error = "";
+    if (week !== date) {
+      data = undefined;
+      week = date;
+    }
+    try {
+      const res = await fetch(
+        "/api/plan/" + week,
+        change
+          ? {
+              method: "POST",
+              headers: {
+                "X-Lightdesk": "1",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ version: data?.version, change }),
+            }
+          : {},
+      );
+      if (!res.ok) {
+        if (res.status === 409 || !change) data = undefined;
+        throw Error((await res.text()) || "Nie udało się odczytać planu.");
+      }
+      const plan: Plan = await res.json();
+      data = plan;
+      if (!change && plan.settings) {
+        count = plan.settings.count;
+        language = plan.settings.language;
+        focus = plan.settings.goals;
+        topics = plan.settings.pillars.join(", ");
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : "Błąd połączenia.";
+    } finally {
+      busy = false;
+    }
+  }
+  onMount(() => {
+    const today = new Date();
+    const date = new Date(
+      Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()),
+    );
+    if (!week) week = shift(iso(date), 7 - ((date.getUTCDay() + 6) % 7));
+    void fetch("/api/archive")
+      .then(async (r) => {
+        if (!r.ok) throw Error();
+        connected = (await r.json()).trips.length > 0;
+        if (connected) await load(week);
+      })
+      .catch(() => (error = "Nie udało się odczytać archiwum."));
+  });
+  function generate() {
+    if (
+      data?.cards.length &&
+      !confirm(
+        "Zastąpić bieżący plan i jego zatwierdzenie nowymi propozycjami?",
+      )
+    )
+      return;
+    void load(week, {
+      action: "generate",
+      settings: {
+        count,
+        language,
+        goals: focus,
+        pillars: topics
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      },
+    });
+  }
+  function edit(change: object) {
+    if (
+      !data?.approved ||
+      confirm("Zmiana cofnie zatwierdzenie tego tygodnia. Zapisać?")
+    )
+      void load(week, change);
+  }
+  function approve() {
+    if (
+      data?.ready &&
+      confirm(
+        "Zatwierdzić cały plan do dalszej pracy? Nie uruchomi to publikacji.",
+      )
+    )
+      void load(week, { action: "approve", fingerprint: data.fingerprint });
+  }
+</script>
+
+<section aria-label="Planowanie tygodnia">
+  {#if error}<p role="alert" class="error">{error}</p>{/if}
+  {#if connected}
+    <div class="dates">
+      <button
+        disabled={busy}
+        aria-label="Poprzedni tydzień"
+        onclick={() => load(shift(week, -7))}>←</button
+      >
+      <strong
+        >{display(week)} – {display(shift(week, 6))}
+        {shift(week, 6).slice(0, 4)}</strong
+      >
+      <button
+        disabled={busy}
+        aria-label="Następny tydzień"
+        onclick={() => load(shift(week, 7))}>→</button
+      >
+      <button disabled={busy} onclick={() => load(week)}>Odśwież</button>
+    </div>
+    {#if busy}<p role="status">Aktualizuję tydzień…</p>{/if}
+    {#if data}
+      {@const plan = data}
+      {#if !plan.choices.length && !plan.cards.length}
+        <p class="banner">
+          Brak propozycji. W archiwum pobierz wyjazd i sprawdź dostępność
+          materiałów. Plan uwzględnia 90 dni przerwy od publikacji.
+        </p>
+      {:else}
+        <details class="settings" open={!plan.cards.length}>
+          <summary>Tematy, cele i liczba publikacji</summary>
+          <fieldset disabled={busy}>
+            <label
+              >Tematy oddzielone przecinkami (do 12)<input
+                bind:value={topics}
+                maxlength="742"
+              /></label
+            >
+            <div class="controls">
+              <label
+                >Publikacje<select bind:value={count}
+                  >{#each [1, 2, 3, 4, 5, 6, 7] as n}<option value={n}
+                      >{n}</option
+                    >{/each}</select
+                ></label
+              >
+              <label
+                >Język publikacji<select bind:value={language}
+                  ><option value="pl">Polski</option><option value="en"
+                    >Angielski</option
+                  ></select
+                ></label
+              >
+            </div>
+            <div class="controls">
+              {#each Object.entries(goals) as [key, title]}
+                <label class="check"
+                  ><input
+                    type="checkbox"
+                    value={key}
+                    bind:group={focus}
+                  />{title}</label
+                >
+              {/each}
+            </div>
+            <button
+              class="primary"
+              disabled={!focus.length || !topics.trim() || !plan.choices.length}
+              onclick={generate}
+              >{plan.cards.length
+                ? "Ułóż od nowa"
+                : "Zaproponuj tydzień"}</button
+            >
+            <p class="foot">
+              Co tydzień zmieniamy kolejność tematów i celów. Pomijamy materiały
+              opublikowane w ostatnich 90 dniach. Jeśli zabraknie różnych ujęć,
+              propozycji będzie mniej.
+            </p>
+          </fieldset>
+        </details>
+        {#if plan.cards.length}
+          <div class="status">
+            <small
+              >{plan.approved ? "Zatwierdzony plan" : "Szkic"} · {plan.cards
+                .length} z {plan.settings?.count} pozycji</small
+            >
+            {#if plan.invalidated}<p class="banner">
+                Zmieniły się materiały lub uzasadnienie wyboru. Sprawdź plan
+                ponownie.
+              </p>{/if}
+          </div>
+          {#each plan.cards as card (card.slot.day)}
+            {@const s = card.slot}
+            <article>
+              <div class="entry">
+                {#if card.kind}<button
+                    class="photo"
+                    aria-label={"Otwórz w archiwum #" + s.asset}
+                    disabled={busy}
+                    onclick={() => review(s)}
+                    ><img alt="" src={preview(s)} /></button
+                  >{:else}<span class="photo missing">Brak wersji</span>{/if}
+                <div>
+                  <small>{days[s.day]} · {display(card.date)}</small>
+                  <h2>{s.pillar}</h2>
+                  <strong
+                    >{goals[s.goal]} · {card.kind ? kind(card.kind) : "Brak"} · {s.language.toUpperCase()}</strong
+                  >
+                  <div class="foot">Wyjazd #{s.trip} · Kadr #{s.asset}</div>
+                </div>
+              </div>
+              <p>{card.brief}</p>
+              {#if card.why.length}<details>
+                  <summary>Dlaczego ten materiał?</summary
+                  >{#each card.why as reason}<div class="foot">
+                      {reason}
+                    </div>{/each}
+                </details>{/if}
+              {#if card.warnings.length}<div class="notice">
+                  {#each card.warnings as w}<div>{w}</div>{/each}
+                  {#if card.kind && !card.ready}<button
+                      disabled={busy}
+                      onclick={() => review(s)}>Sprawdź w archiwum</button
+                    >{/if}
+                </div>{/if}
+              <div class="controls">
+                <select
+                  aria-label={"Dzień dla #" + s.asset}
+                  value={s.day}
+                  disabled={busy}
+                  onchange={(e) => {
+                    const to = Number(e.currentTarget.value);
+                    e.currentTarget.value = String(s.day);
+                    edit({ action: "move", day: s.day, to });
+                  }}
+                >
+                  {#each days as day, i}<option value={i}>{day}</option>{/each}
+                </select>
+                <select
+                  aria-label={"Język dla #" + s.asset}
+                  value={s.language}
+                  disabled={busy}
+                  onchange={(e) => {
+                    const value = e.currentTarget.value;
+                    e.currentTarget.value = s.language;
+                    edit({ action: "language", day: s.day, language: value });
+                  }}
+                >
+                  <option value="pl">PL</option><option value="en">EN</option>
+                </select>
+                <button
+                  disabled={busy}
+                  onclick={() => {
+                    replacing = s;
+                    search = "";
+                    limit = 18;
+                    picker.showModal();
+                  }}>Wymień</button
+                >
+                {#if plan.cards.length > 1}<button
+                    disabled={busy}
+                    onclick={() => edit({ action: "remove", day: s.day })}
+                    >Usuń z planu</button
+                  >{/if}
+              </div>
+            </article>
+          {/each}
+          <div class="finish">
+            {#if !plan.approved}<button
+                class="primary"
+                disabled={!plan.ready || busy}
+                onclick={approve}>Zatwierdź cały plan</button
+              >{/if}
+            <p class="foot">
+              {plan.approved
+                ? "Plan zatwierdzony do dalszej pracy."
+                : plan.ready
+                  ? "Sprawdź tematy i daty przed zatwierdzeniem."
+                  : "Sprawdź prawa lub wymień niedostępne materiały."} Zatwierdzenie
+              nie publikuje postów.
+            </p>
+          </div>
+        {/if}
+      {/if}
+    {/if}
+  {:else if !error}<p>
+      Połącz wyjazd w zakładce Archiwum, aby przygotować plan.
+    </p>{/if}
+</section>
+
+<dialog bind:this={picker} aria-label="Wybór zamiennika">
+  <div class="bar">
+    <h2>Wybierz materiał</h2>
+    <button onclick={() => picker.close()}>Zamknij</button>
+  </div>
+  <input
+    type="search"
+    aria-label="Szukaj zamiennika"
+    placeholder="Temat, miejsce, rodzaj lub numer"
+    bind:value={search}
+  />
+  <div class="grid">
+    {#each alternatives.slice(0, limit) as a (a.asset)}
+      <button
+        onclick={() => {
+          picker.close();
+          edit({
+            action: "replace",
+            day: replacing?.day,
+            asset: a.asset,
+            revision: a.revision,
+          });
+        }}
+      >
+        <img src={preview(a)} alt="" loading="lazy" />{kind(a.kind)} #{a.asset}
+        <span>{a.topic || a.place}</span>
+        <span
+          >{a.ready ? "Gotowe" : "Sprawdź prawa"}{a.used
+            ? " · Powtórka"
+            : ""}</span
+        >
+      </button>
+    {:else}<p>Brak zamienników.</p>{/each}
+  </div>
+  {#if alternatives.length > limit}<button onclick={() => (limit += 18)}
+      >Pokaż więcej</button
+    >{/if}
+</dialog>
+
+<style>
+  section {
+    max-width: 780px;
+    margin: auto;
+  }
+  .dates,
+  .controls,
+  .entry,
+  .finish {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .dates {
+    justify-content: space-between;
+    margin: 18px 0;
+  }
+  fieldset {
+    border: 0;
+    padding: 0;
+    min-width: 0;
+    margin: 16px 0 0;
+  }
+  label {
+    display: grid;
+    gap: 5px;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+  }
+  input,
+  select {
+    font: inherit;
+    min-width: 0;
+    max-width: 100%;
+    padding: 10px;
+    background: white;
+    color: var(--green);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  input[type="checkbox"] {
+    accent-color: var(--green);
+    width: 18px;
+    height: 18px;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--green);
+    font-weight: 550;
+  }
+  article,
+  .settings {
+    padding: 20px;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    background: #fffefa;
+    margin: 14px 0;
+    overflow-wrap: anywhere;
+  }
+  article h2 {
+    margin: 4px 0 8px;
+  }
+  .controls {
+    margin: 14px 0;
+    gap: 8px;
+  }
+  article .controls {
+    margin-bottom: 0;
+  }
+  .entry > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .photo {
+    width: 125px;
+    aspect-ratio: 1;
+    overflow: hidden;
+    padding: 0;
+    border-radius: 9px;
+  }
+  .missing {
+    display: grid;
+    place-items: center;
+    background: var(--line);
+  }
+  img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
+  }
+  .notice {
+    line-height: 1.55;
+    padding: 12px;
+    background: #f8edd6;
+    border-radius: 9px;
+    color: #68441c;
+    margin: 12px 0;
+    font-size: 14px;
+  }
+  .notice button {
+    margin-top: 8px;
+    background: #fffefa;
+  }
+  .status {
+    margin-top: 24px;
+  }
+  .finish {
+    margin: 22px 0;
+  }
+  .finish p {
+    flex: 1 1 235px;
+  }
+  dialog {
+    background: #fffefa;
+    border: 0;
+    border-radius: 16px;
+    width: min(680px, 95vw);
+    max-height: 90dvh;
+    padding: 18px;
+    color: inherit;
+  }
+  dialog::backdrop {
+    background: #15281ed1;
+  }
+  dialog input {
+    width: 100%;
+    margin: 16px 0;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(150px, 43%), 1fr));
+    gap: 10px;
+    margin-bottom: 15px;
+  }
+  .grid button {
+    padding: 0 0 8px;
+    overflow: hidden;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .grid span {
+    display: block;
+    font-weight: 400;
+    font-size: 13px;
+  }
+  .grid img {
+    margin-bottom: 8px;
+  }
+  @media (max-width: 540px) {
+    .dates {
+      gap: 6px;
+      font-size: 14px;
+    }
+    button,
+    select {
+      padding: 10px;
+      font-size: 14px;
+    }
+    input,
+    select {
+      font-size: 16px;
+    }
+    .photo {
+      width: 88px;
+    }
+    article,
+    .settings {
+      padding: 14px;
+    }
+    .entry {
+      font-size: 13px;
+    }
+  }
+</style>

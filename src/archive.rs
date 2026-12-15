@@ -1,4 +1,5 @@
 mod curation;
+mod planner;
 mod source;
 use crate::{App, Error};
 use axum::{
@@ -18,6 +19,7 @@ type Reply = Result<Json<Value>, Error>;
 pub fn routes(config: Option<Config>) -> Router<App> {
     Router::new()
         .route("/api/archive", get(trips))
+        .route("/api/plan/{week}", get(planner::read).post(planner::update))
         .route("/api/shortlist", get(curation::shortlist))
         .route("/api/archive/{trip}/curate", post(curation::curate))
         .route("/api/archive/{trip}", get(list))
@@ -188,7 +190,7 @@ async fn review(
             return Err(Error::Stale);
         }
         tx.execute(
-            "UPDATE archive_assets SET rights=$3,changed=false WHERE library=$1 AND asset=$2",
+            "UPDATE archive_assets SET rights=$3,changed=false,rights_version=rights_version+1 WHERE library=$1 AND asset=$2",
             &[&cfg.library, &id, &target],
         )
         .await?;
@@ -267,13 +269,19 @@ async fn forget(
     if body != "FORGET" {
         return Err(Error::Confirm);
     }
-    app.connect()
-        .await?
-        .execute(
-            "DELETE FROM archive_sync WHERE library=$1 AND trip=$2",
-            &[&cfg.library, &trip],
-        )
-        .await?;
+    let mut db = app.connect().await?;
+    let tx = db.transaction().await?;
+    tx.execute(
+        "DELETE FROM weekly_plans WHERE library=$1 AND $2=ANY(trips)",
+        &[&cfg.library, &trip],
+    )
+    .await?;
+    tx.execute(
+        "DELETE FROM archive_sync WHERE library=$1 AND trip=$2",
+        &[&cfg.library, &trip],
+    )
+    .await?;
+    tx.commit().await?;
     Ok(Json(json!({"forgotten":true})))
 }
 

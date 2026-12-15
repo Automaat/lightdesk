@@ -41,6 +41,8 @@ enum Error {
     Week,
     Offline,
     Archive,
+    Plan,
+    PlanChanged,
     Stale,
 }
 impl IntoResponse for Error {
@@ -66,6 +68,14 @@ impl IntoResponse for Error {
             Self::Offline => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Nie udało się odczytać wyjazdu. Zachowano ostatni stan archiwum.",
+            ),
+            Self::Plan => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź tydzień, ustawienia planu i dostępność materiałów.",
+            ),
+            Self::PlanChanged => (
+                StatusCode::CONFLICT,
+                "Plan lub materiały zmieniły się. Odśwież tydzień i sprawdź propozycje oraz prawa.",
             ),
             Self::Archive => (
                 StatusCode::BAD_REQUEST,
