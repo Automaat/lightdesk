@@ -716,10 +716,34 @@ async fn database_snapshots_planner() {
     assert_eq!(ok["approved"], true);
     let url = format!("{week}/copy/{other}");
     check_copy(&http, &url).await;
+    let review = format!("{week}/review");
+    let board = http
+        .get(&review)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let item = &board["cards"][0];
+    assert_eq!(item["day"], *other);
+    assert_eq!(item["ready"], false);
+    assert_eq!(item["creative"], Value::Null);
+    let decide = |action: &str| {
+        http.post(&review)
+            .header("X-Lightdesk", "1")
+            .json(&json!({"day":other,"expected":item["expected"],"action":action}))
+            .send()
+    };
+    decide("defer").await.unwrap().error_for_status().unwrap();
     let _ = change(&app, &cfg, "rights", "", "blocked", "allowed")
         .await
         .unwrap();
     assert_eq!(read().await["approved"], false);
+    assert_eq!(http.get(&review).send().await.unwrap().status(), 409);
+    assert_eq!(decide("reject").await.unwrap().status(), 409);
     assert_eq!(
         http.get(format!("{url}?language=pl"))
             .send()

@@ -146,3 +146,18 @@ CREATE TABLE IF NOT EXISTS editorial_copy (
   FOREIGN KEY(library,monday) REFERENCES weekly_plans ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS copy_style ON editorial_copy(library,language,version DESC) WHERE approved;
+
+CREATE SEQUENCE IF NOT EXISTS review_versions;
+CREATE TABLE IF NOT EXISTS post_reviews (
+  library text NOT NULL,
+  monday date NOT NULL,
+  day smallint NOT NULL CHECK(day BETWEEN 0 AND 6),
+  trips bigint[] NOT NULL,
+  version bigint NOT NULL DEFAULT nextval('review_versions'),
+  decision text NOT NULL CHECK(decision IN ('approve','defer','reject','reset')),
+  slot_time text,
+  proof text NOT NULL,
+  PRIMARY KEY(library,monday,day),
+  FOREIGN KEY(library,monday) REFERENCES weekly_plans ON DELETE CASCADE,
+  CHECK((decision='approve') = (slot_time IS NOT NULL))
+);

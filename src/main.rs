@@ -45,6 +45,7 @@ enum Error {
     PlanChanged,
     Render,
     Copy,
+    Decision,
     Provider,
     Stale,
 }
@@ -75,6 +76,10 @@ impl IntoResponse for Error {
             Self::Plan => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź tydzień, ustawienia planu i dostępność materiałów.",
+            ),
+            Self::Decision => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź konto, wybrany wariant, zatwierdzenie tekstu i przyszłą godzinę w dniu publikacji.",
             ),
             Self::Copy => (
                 StatusCode::UNPROCESSABLE_ENTITY,
