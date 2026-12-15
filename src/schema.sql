@@ -95,3 +95,15 @@ ALTER TABLE archive_assets
   ADD COLUMN IF NOT EXISTS place text NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS occasion text NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS curation_version integer NOT NULL DEFAULT 0;
+
+ALTER TABLE archive_assets ADD COLUMN IF NOT EXISTS rights_version bigint NOT NULL DEFAULT 0;
+CREATE SEQUENCE IF NOT EXISTS plan_versions;
+CREATE TABLE IF NOT EXISTS weekly_plans (
+  library text NOT NULL,
+  monday date NOT NULL,
+  trips bigint[] NOT NULL,
+  version bigint NOT NULL DEFAULT nextval('plan_versions'),
+  draft text NOT NULL,
+  approval text,
+  PRIMARY KEY (library, monday)
+);

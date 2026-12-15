@@ -219,13 +219,7 @@ async fn check_curation(app: &App, cfg: &Arc<Config>) {
     let _ = save(1, 4, "normal", "Żagle").await.unwrap();
 }
 
-#[tokio::test]
-async fn database_snapshots_archive() {
-    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
-        return;
-    }
-    let (_dir, cfg) = setup();
-    let cfg = Arc::new(cfg);
+async fn db_fixture() -> (App, tokio_postgres::Client, String) {
     let mut db = crate::database().unwrap();
     let schema = format!("archive_{}", Utc::now().timestamp_micros());
     db.options(format!("-c search_path={schema}"));
@@ -244,6 +238,17 @@ async fn database_snapshots_archive() {
         .batch_execute(include_str!("../schema.sql"))
         .await
         .unwrap();
+    (app, client, schema)
+}
+
+#[tokio::test]
+async fn database_snapshots_archive() {
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let (_dir, cfg) = setup();
+    let cfg = Arc::new(cfg);
+    let (app, client, schema) = db_fixture().await;
     let mut posts = crate::data::parse(crate::EXAMPLE).unwrap();
     for p in &mut posts {
         p.account_id = "42".into()
@@ -457,6 +462,215 @@ async fn database_snapshots_archive() {
     .await
     .unwrap();
     assert_eq!(items(&app, &cfg).await["assets"], json!([]));
+    client
+        .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn database_snapshots_planner() {
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let (_dir, cfg) = setup();
+    let (app, client, schema) = db_fixture().await;
+    let cfg = Arc::new(cfg);
+    sync(&app, cfg.clone(), 1).await.unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/api/plan", listener.local_addr().unwrap());
+    let week = format!("{base}/2027-01-04");
+    let router = routes(Some(Config {
+        library: cfg.library.clone(),
+        catalog: cfg.catalog.clone(),
+        trips: cfg.trips.clone(),
+    }))
+    .with_state(app.clone());
+    let task = tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    let read = || async {
+        http.get(&week)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let post = |v: &Value, change: Value| {
+        http.post(&week)
+            .header("X-Lightdesk", "1")
+            .json(&json!({"version":v["version"],"change":change}))
+            .send()
+    };
+    let approve = |v: &Value| {
+        post(
+            v,
+            json!({"action":"approve","fingerprint":v["fingerprint"]}),
+        )
+    };
+    assert_eq!(
+        http.get(format!("{base}/2027-01-05"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        422
+    );
+    let initial = read().await;
+    assert_eq!(initial["cards"], json!([]));
+    let settings = json!({"action":"generate","settings":{"count":4,"language":"pl","goals":["growth","print"],"pillars":["Żeglarstwo","Krajobraz"]}});
+    let generated = post(&initial, settings.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(generated["cards"].as_array().unwrap().len(), 2);
+    assert_eq!(generated["ready"], false);
+    assert_eq!(approve(&generated).await.unwrap().status(), 409);
+    assert_eq!(
+        post(&initial, settings.clone()).await.unwrap().status(),
+        409
+    );
+    let slots = generated["cards"].as_array().unwrap();
+    let printed = slots.iter().find(|c| c["slot"]["goal"] == "print").unwrap();
+    assert_eq!(printed["kind"], "lightroom");
+    let day = &printed["slot"]["day"];
+    let video = slots.iter().find(|c| c["kind"] == "video").unwrap();
+    let other = &video["slot"]["day"];
+    let replace = |day: &Value, asset: &Value, revision: &Value| json!({"action":"replace","day":day,"asset":asset,"revision":revision});
+    assert_eq!(
+        post(
+            &generated,
+            replace(day, &video["slot"]["asset"], &video["slot"]["revision"])
+        )
+        .await
+        .unwrap()
+        .status(),
+        422
+    );
+    assert_eq!(
+        post(
+            &generated,
+            replace(other, &json!("2"), &json!("a".repeat(64)))
+        )
+        .await
+        .unwrap()
+        .status(),
+        422
+    );
+    assert_eq!(
+        post(&generated, replace(day, &json!("1"), &json!("old")))
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    post(&generated, json!({"action":"move","day":day,"to":other}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let swapped = read().await;
+    assert_ne!(swapped["cards"][0]["kind"], generated["cards"][0]["kind"]);
+    post(&swapped, json!({"action":"remove","day":day}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let single = read().await;
+    assert_eq!(single["cards"].as_array().unwrap().len(), 1);
+    let _ = change(&app, &cfg, "rights", "", "allowed", "unknown")
+        .await
+        .unwrap();
+    assert_eq!(approve(&single).await.unwrap().status(), 409);
+    let ready = read().await;
+    assert_eq!(ready["ready"], true);
+    approve(&ready).await.unwrap().error_for_status().unwrap();
+    let ok = read().await;
+    assert_eq!(ok["approved"], true);
+    let _ = change(&app, &cfg, "rights", "", "blocked", "allowed")
+        .await
+        .unwrap();
+    assert_eq!(read().await["approved"], false);
+    let _ = change(&app, &cfg, "rights", "", "allowed", "blocked")
+        .await
+        .unwrap();
+    assert_eq!(read().await["invalidated"], true);
+    approve(&read().await)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    post(
+        &read().await,
+        json!({"action":"language","day":other,"language":"en"}),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+    let updated = read().await;
+    assert_eq!(updated["approved"], false);
+    assert_eq!(updated["cards"][0]["slot"]["language"], "en");
+    post(
+        &updated,
+        replace(other, &json!("2"), &json!("a".repeat(64))),
+    )
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+    assert_eq!(read().await["cards"][0]["slot"]["asset"], "2");
+    let empty = http
+        .get(format!("{base}/2027-01-11"))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(empty["cards"], json!([]));
+    assert_eq!(empty["settings"], settings["settings"]);
+    let next = http
+        .post(format!("{base}/2027-01-11"))
+        .header("X-Lightdesk", "1")
+        .json(&json!({"version":"","change":settings}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(next["cards"].to_string().contains("12 tygodni"));
+    let narrow = Config {
+        library: cfg.library.clone(),
+        catalog: cfg.catalog.clone(),
+        trips: BTreeSet::from([2]),
+    };
+    assert!(matches!(
+        planner::read(
+            State(app.clone()),
+            Extension(Some(Arc::new(narrow))),
+            Path("2027-01-04".parse().unwrap())
+        )
+        .await,
+        Err(Error::Archive)
+    ));
+    let _ = forget(State(app), Extension(Some(cfg)), Path(1), "FORGET".into())
+        .await
+        .unwrap();
+    assert_eq!(read().await["cards"], json!([]));
+    task.abort();
     client
         .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
         .await
