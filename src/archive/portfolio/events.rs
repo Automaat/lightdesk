@@ -211,14 +211,20 @@ pub(super) async fn totals(
         .collect())
 }
 
-pub(super) async fn page(tx: &Transaction<'_>, page: u16) -> Result<(Vec<Value>, bool), Error> {
+pub(super) async fn page(
+    tx: &Transaction<'_>,
+    page: u16,
+    interest: Option<&str>,
+) -> Result<(Vec<Value>, bool), Error> {
     let offset = i64::from(page) * 25;
     let rows = tx
         .query(
             "SELECT event_id,day,kind,qualified,revenue_gr,cost_gr,slug,seq::text
         FROM portfolio_events e LEFT JOIN (SELECT tag,slug FROM portfolio_campaigns) c USING(tag)
+        WHERE $2::text IS NULL OR (e.kind='enquiry' AND e.tag=$2
+            AND EXISTS (SELECT 1 FROM interest_offers WHERE tag=$2))
         ORDER BY day DESC, e.seq DESC LIMIT 26 OFFSET $1",
-            &[&offset],
+            &[&offset, &interest],
         )
         .await?;
     let mut result = Vec::new();

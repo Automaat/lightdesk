@@ -168,7 +168,10 @@ async fn database_snapshots_portfolio() {
     let last = list(
         State(app.clone()),
         Extension(None),
-        Query(Options { page: 40 }),
+        Query(Options {
+            page: 40,
+            ..Options::default()
+        }),
     )
     .await
     .unwrap()

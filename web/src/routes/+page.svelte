@@ -8,7 +8,18 @@
   import Weekly from "./Weekly.svelte";
   import Archive from "./Archive.svelte";
   import Planner from "./Planner.svelte";
-  let editions = $state(false);
+  import Interest from "./Interest.svelte";
+  const sections = {
+    campaigns: "Kampanie i wyniki",
+    editions: "Wydruki i licencje",
+    interest: "Listy zainteresowania",
+  };
+  let portfolio = $state<keyof typeof sections>("campaigns");
+  let sourceTag = $state("");
+  function campaigns(tag = "") {
+    sourceTag = tag;
+    portfolio = "campaigns";
+  }
   let planWeek = $state("");
   let inspect = $state<{ trip: string; asset: string }>();
   const headings = {
@@ -288,9 +299,7 @@
     <div>
       <small>{headings[view][0]}</small>
       <h1>
-        {view === "portfolio" && editions
-          ? "Wydruki i licencje"
-          : headings[view][1]}
+        {view === "portfolio" ? sections[portfolio] : headings[view][1]}
       </h1>
     </div>
     {#if view !== "plan" && view !== "inbox" && view !== "portfolio"}<div
@@ -445,28 +454,37 @@
       >
       <button
         aria-pressed={view === "portfolio"}
-        onclick={() => (view = "portfolio")}>Portfolio</button
+        onclick={() => {
+          sourceTag = "";
+          view = "portfolio";
+        }}>Portfolio</button
       >
     </nav>
     {#if view === "portfolio"}
       <nav class="portfolio-sections" aria-label="Sekcje portfolio">
-        <button aria-pressed={!editions} onclick={() => (editions = false)}
-          >Kampanie i wyniki</button
-        >
-        <button aria-pressed={editions} onclick={() => (editions = true)}
-          >Wydruki i licencje</button
-        >
+        {#each Object.keys(sections) as key}
+          {@const section = key as keyof typeof sections}
+          <button
+            aria-pressed={portfolio === section}
+            onclick={() => {
+              sourceTag = "";
+              portfolio = section;
+            }}>{sections[section]}</button
+          >
+        {/each}
       </nav>
-      {#if editions}
+      {#if portfolio === "interest"}
+        <Interest {campaigns} />
+      {:else if portfolio === "editions"}
         <Editions
-          campaigns={() => (editions = false)}
+          campaigns={() => campaigns()}
           archive={() => {
             inspect = undefined;
             view = "archive";
           }}
         />
       {:else}
-        <Portfolio posts={report.sample ? [] : items} />
+        <Portfolio {sourceTag} posts={report.sample ? [] : items} />
       {/if}
     {:else if view === "inbox"}
       <Inbox

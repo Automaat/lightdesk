@@ -1,4 +1,7 @@
 mod events;
+mod interest;
+#[cfg(test)]
+mod interest_tests;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +18,7 @@ const MAX_GR: i64 = 1_000_000_000;
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Options {
     page: u16,
+    interest: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +41,24 @@ enum Change {
         version: String,
         minutes: Option<i32>,
         cost_gr: i64,
+    },
+    Interest {
+        tag: String,
+        version: String,
+        kind: String,
+        target: i32,
+        fulfilment_minutes: i32,
+        disclosed: bool,
+    },
+    Validate {
+        tag: String,
+        version: String,
+        qualified: i64,
+        confirmed: bool,
+    },
+    Detach {
+        tag: String,
+        version: String,
     },
     Preview {
         events: Vec<events::Event>,
@@ -173,17 +195,26 @@ async fn edit(tx: &Transaction<'_>, change: Change) -> Result<Value, Error> {
             )
             .await?
         }
+        Change::Interest { .. } | Change::Validate { .. } | Change::Detach { .. } => {
+            interest::edit(tx, change).await?
+        }
         Change::Remove { event_id, version } => {
-            tx.execute(
-                "DELETE FROM portfolio_events WHERE event_id=$1 AND seq::text=$2",
+            let removed = tx.query_opt(
+                "DELETE FROM portfolio_events WHERE event_id=$1 AND seq::text=$2 RETURNING tag,qualified",
                 &[&event_id, &version],
-            )
-            .await?
+            ).await?.ok_or(Error::PortfolioConflict)?;
+            if removed.get::<_, Option<bool>>(1) == Some(true)
+                && let Some(tag) = removed.get::<_, Option<String>>(0)
+            {
+                interest::recheck(tx, &tag).await?;
+            }
+            1
         }
         Change::Retire { tag, version } => {
             tx.execute(
                 "DELETE FROM portfolio_campaigns WHERE tag=$1 AND version::text=$2
-                AND NOT EXISTS(SELECT 1 FROM portfolio_events WHERE tag=$1)",
+                AND NOT EXISTS(SELECT 1 FROM portfolio_events WHERE tag=$1)
+                AND NOT EXISTS(SELECT 1 FROM interest_offers WHERE tag=$1)",
                 &[&tag, &version],
             )
             .await?
@@ -265,8 +296,15 @@ pub(super) async fn list(
     let unknown = stats.remove(&None).unwrap_or_default();
     let mut total = unknown;
     let mut campaigns = Vec::new();
-    let rows=tx.query("SELECT tag,slug,destination,post,minutes,cost_gr,version::text,url,created
-        FROM portfolio_campaigns c JOIN portfolio_destinations d ON c.destination=d.key ORDER BY created DESC",&[]).await?;
+    let rows = tx
+        .query(
+            "SELECT tag,slug,destination,post,minutes,cost_gr,version::text,url,created,
+            i.kind,i.target,i.fulfilment_minutes,i.validated_at,c.affiliate
+        FROM portfolio_campaigns c JOIN portfolio_destinations d ON c.destination=d.key
+        LEFT JOIN interest_offers i USING(tag) ORDER BY created DESC",
+            &[],
+        )
+        .await?;
     for row in rows {
         let tag: String = row.get(0);
         let slug: &str = row.get(1);
@@ -276,14 +314,16 @@ pub(super) async fn list(
         let cost: i64 = row.get(5);
         results.cost_gr += cost;
         total.add(results);
+        let (interest, share) = interest::describe(&row, &url);
         campaigns.push(json!({
+            "interest":interest,"share":share,"affiliate":row.get::<_,bool>("affiliate"),
             "tag":tag, "slug":slug, "destination":row.get::<_,&str>(2), "post":row.get::<_,Option<&str>>(3),
             "minutes":minutes, "cost_gr":cost, "version":row.get::<_,&str>(6), "url":url,
             "created":row.get::<_,chrono::DateTime<chrono::Utc>>(8),
             "results":results, "hourly_gr":results.hourly(minutes)
         }));
     }
-    let (events, more) = events::page(&tx, opts.page).await?;
+    let (events, more) = events::page(&tx, opts.page, opts.interest.as_deref()).await?;
     tx.commit().await?;
     Ok(Json(
         json!({"destinations":destinations,"campaigns":campaigns,"unknown":unknown,

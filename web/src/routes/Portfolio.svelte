@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { request } from "./request";
+  import { onMount, tick } from "svelte";
   const kinds = { gallery: "Galeria", product: "Produkt", contact: "Kontakt" };
   const events = {
     enquiry: "Zapytanie",
@@ -20,7 +21,9 @@
     tag: string;
     destination: string;
     version: string;
-    url: string;
+    share: string;
+    affiliate: boolean;
+    interest: object | null;
     post: string | null;
     minutes: number | null;
     cost_gr: number;
@@ -56,7 +59,12 @@
     unknown: number;
     results: Stats;
   };
-  let { posts }: { posts: { media_id: string; title: string }[] } = $props();
+  let intake = $state<HTMLDetailsElement>();
+  let {
+    posts,
+    sourceTag,
+  }: { sourceTag: string; posts: { media_id: string; title: string }[] } =
+    $props();
   let data = $state<Result>(),
     busy = $state(false),
     page = $state(0),
@@ -97,15 +105,7 @@
     batch = [];
     if (file) file.value = "";
   }
-  async function send(body: object) {
-    const res = await fetch("/api/portfolio", {
-      method: "POST",
-      headers: { "X-Lightdesk": "1", "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw Error(await res.text());
-    return res.json();
-  }
+  const send = (body: object) => request("/api/portfolio", body);
   async function load(
     next = 0,
     body?: { action: string; [key: string]: unknown },
@@ -156,7 +156,14 @@
     }
   }
   onMount(() => {
-    void load();
+    if (sourceTag) tag = sourceTag;
+    void load().then(async () => {
+      if (sourceTag && tag === sourceTag && intake) {
+        intake.open = true;
+        await tick();
+        intake.scrollIntoView({ block: "start" });
+      }
+    });
   });
   async function copy(value: string) {
     try {
@@ -405,7 +412,7 @@
         </form>
       </details>
     {/if}
-    <details>
+    <details bind:this={intake}>
       <summary>Dodaj wynik lub importuj JSON</summary>
       <p>
         Dodawaj wyłącznie potwierdzone zdarzenia bez danych klientów. Jeśli nie
@@ -567,9 +574,13 @@
             class="link"
             aria-label={"Link " + c.slug}
             readonly
-            value={c.url}
+            value={c.share}
             onfocus={(e) => e.currentTarget.select()}
-          /><button onclick={() => copy(c.url)}>Kopiuj link</button>
+          /><button onclick={() => copy(c.share)}
+            >{c.affiliate
+              ? "Kopiuj z oznaczeniem reklamy"
+              : "Kopiuj link"}</button
+          >
         </div>
         {@render metrics(c.results)}
         {#if edit?.tag === c.tag}
@@ -612,7 +623,7 @@
                 };
               }}>Edytuj czas i koszty</button
             >
-            {#if !count(c.results)}<button
+            {#if !count(c.results) && !c.interest}<button
                 disabled={busy}
                 onclick={() =>
                   remove({ action: "retire", tag: c.tag, version: c.version })}

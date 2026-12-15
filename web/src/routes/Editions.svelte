@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { request } from "./request";
   import { onMount } from "svelte";
   import EditionCard from "./EditionCard.svelte";
   import PrintFrame from "./PrintFrame.svelte";
-  import { type Source, type Offer, master, request } from "./editions";
+  import { type Source, type Offer, master } from "./editions";
   let { campaigns, archive }: { campaigns: () => void; archive: () => void } =
     $props();
   let data = $state<{ sources: Source[]; offers: Offer[] }>(),
