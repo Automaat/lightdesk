@@ -6,6 +6,7 @@ mod inbox;
 mod legacy;
 mod meta;
 mod oauth;
+mod ops;
 mod sync;
 
 use anyhow::{Context, Result};
@@ -366,13 +367,17 @@ fn denied(req: &Request<Body>) -> bool {
     let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
     !matches!(header("host"), Some("127.0.0.1:8790" | "localhost:8790"))
         || (matches!(header("sec-fetch-site"), Some("cross-site" | "same-site"))
-            && !(req.method() == Method::GET && matches!(req.uri().path(), oauth::CALLBACK | "/")))
+            && !(req.method() == Method::GET && req.uri().path() == "/"))
         || (req.method() == Method::POST && header("x-lightdesk") != Some("1"))
 }
 async fn local(req: Request<Body>, next: Next) -> Response {
     if denied(&req) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    next.run(req).await
+}
+
+async fn private_headers(req: Request<Body>, next: Next) -> Response {
     let mut res = next.run(req).await;
     res.headers_mut()
         .insert("referrer-policy", "no-referrer".parse().unwrap());
@@ -418,7 +423,9 @@ async fn main() -> Result<()> {
         [] => {}
         [arg] if arg == "mcp" => return archive::agent::serve(database()?).await,
         [arg] if arg == "legacy-preview" => return legacy::run(),
-        _ => anyhow::bail!("usage: lightdesk [mcp | legacy-preview]"),
+        [arg] if arg == "backup" => return ops::backup::run(None),
+        [arg, id] if arg == "restore" => return ops::backup::run(Some(id)),
+        _ => anyhow::bail!("usage: lightdesk [mcp | legacy-preview | backup | restore ID]"),
     }
     let db = database()?;
     let app = App {
@@ -427,12 +434,31 @@ async fn main() -> Result<()> {
         meta: meta::Meta::from_env()?.map(Arc::new),
         sync: Arc::default(),
     };
-    app.connect()
-        .await?
-        .batch_execute(include_str!("schema.sql"))
-        .await?;
+    let mut waiting = false;
+    let db = loop {
+        match app.connect().await {
+            Ok(client) => break client,
+            Err(error) if error.as_db_error().is_some() => {
+                anyhow::bail!("PostgreSQL rejected startup")
+            }
+            Err(_) => {
+                if !waiting {
+                    eprintln!("Waiting for local PostgreSQL");
+                    waiting = true;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        }
+    };
+    db.batch_execute(include_str!("schema.sql"))
+        .await
+        .map_err(|_| anyhow::anyhow!("Lightdesk schema migration failed"))?;
+    drop(db);
     let archive = archive::Config::load()?;
     let routes = Router::new()
+        .route("/api/health", get(ops::health))
+        .route("/api/operations", get(ops::status))
+        .layer(axum::Extension(archive.clone().map(Arc::new)))
         .route("/api/report", get(dashboard))
         .route("/api/audit", get(audit::weekly))
         .route("/api/demo", get(demo))
@@ -458,9 +484,11 @@ async fn main() -> Result<()> {
         )
         .fallback_service(ServeDir::new("web/build"))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
-        .layer(middleware::from_fn(local))
+        .layer(middleware::from_fn(private_headers))
         .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8790").await?;
+    ops::access::start(&app, routes.clone()).await?;
+    let routes = routes.layer(middleware::from_fn(local));
     inbox::start(&app).await?;
     if let Some(cfg) = archive {
         tokio::spawn(archive::publishing::worker(app.clone(), Arc::new(cfg)));
@@ -493,9 +521,9 @@ mod tests {
         assert!(denied(&r));
     }
     #[test]
-    fn only_login_and_landing_accept_external_navigation() {
+    fn only_landing_accepts_external_navigation() {
         for (path, allowed) in [
-            (oauth::CALLBACK, true),
+            (oauth::CALLBACK, false),
             ("/", true),
             ("/api/export", false),
             ("/api/instagram", false),

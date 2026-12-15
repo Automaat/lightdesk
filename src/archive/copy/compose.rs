@@ -6,13 +6,17 @@ use serde::Deserialize;
 pub(super) struct Provider {
     port: u16,
     model: String,
+    cost_per_call_gr: Option<i32>,
 }
 
 pub(super) fn provider() -> Option<Provider> {
     let path = crate::config_dir()?.join("copy-provider.json");
     let provider: Provider = serde_json::from_str(&crate::oauth::private_file(&path).ok()?).ok()?;
-    (provider.port > 0 && !provider.model.trim().is_empty() && super::valid(&provider.model, 100))
-        .then_some(provider)
+    (provider.port > 0
+        && provider.cost_per_call_gr.is_none_or(|v| v >= 0)
+        && !provider.model.trim().is_empty()
+        && super::valid(&provider.model, 100))
+    .then_some(provider)
 }
 
 fn hooks(en: bool, format: &str) -> [&'static str; 3] {
@@ -238,7 +242,12 @@ fn prompt(r: &Review, variants: &[Text; 3], style: &Value) -> Value {
     json!({"language":r.language,"goal":r.goal,"pairs":pairs,"style":style})
 }
 
-pub(super) async fn generate(r: &Review, input: &Draft, examples: &[Content]) -> Reply {
+pub(super) async fn generate(
+    app: &super::App,
+    r: &Review,
+    input: &Draft,
+    examples: &[Content],
+) -> Reply {
     let variants = options(r, input);
     let mean = examples
         .iter()
@@ -252,11 +261,9 @@ pub(super) async fn generate(r: &Review, input: &Draft, examples: &[Content]) ->
     let style = json!({"examples":examples.len(),"hook_length":mean,"questions":questions});
     let selected = if input.provider {
         // Only generic hook/CTA pairs and aggregate style leave this process.
-        pick(
-            provider().ok_or(Error::Provider)?,
-            prompt(r, &variants, &style),
-        )
-        .await?
+        let p = provider().ok_or(Error::Provider)?;
+        let cost = p.cost_per_call_gr;
+        crate::ops::meter(app, cost, pick(p, prompt(r, &variants, &style))).await?
     } else if let Some(len) = mean {
         (0..3)
             .min_by_key(|i| {
@@ -367,7 +374,8 @@ mod tests {
             pick(
                 Provider {
                     port,
-                    model: "synthetic".into()
+                    model: "synthetic".into(),
+                    cost_per_call_gr: None
                 },
                 json!({})
             )

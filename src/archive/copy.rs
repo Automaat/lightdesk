@@ -436,7 +436,7 @@ async fn draft(
         .iter()
         .map(|row| serde_json::from_str::<Content>(row.get(0)).map_err(|_| Error::Database))
         .collect::<Result<Vec<_>, _>>()?;
-    compose::generate(&r, &input, &examples).await
+    compose::generate(&app, &r, &input, &examples).await
 }
 
 #[derive(Deserialize)]

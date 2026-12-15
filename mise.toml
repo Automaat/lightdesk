@@ -13,6 +13,14 @@ run = ["sh scripts/setup.sh", "npm ci --prefix web"]
 [tasks.build]
 run = ["npm run build --prefix web", "cargo build --locked --release"]
 
+[tasks.backup]
+description = "Back up the local database to a private directory"
+run = "cargo run --locked --release -- backup"
+
+[tasks.restore]
+description = "Restore one backup into a new paused recovery database"
+run = "cargo run --locked --release -- restore"
+
 [tasks.start]
 run = ["npm run build --prefix web", "cargo run --locked --release"]
 

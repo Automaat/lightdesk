@@ -15,12 +15,15 @@ use serde_json::{Value, json};
 use tokio::sync::OwnedMutexGuard;
 use tokio_postgres::{GenericClient, Row};
 
+pub(crate) fn callbacks() -> Router<App> {
+    Router::new().route(CALLBACK, get(callback))
+}
+
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/instagram", get(status))
         .route("/api/instagram/start", post(start))
         .route("/api/instagram/manual", post(manual))
-        .route(CALLBACK, get(callback))
         .route("/api/instagram/disconnect", post(disconnect))
         .route("/api/instagram/schedule", post(schedule))
         .route(

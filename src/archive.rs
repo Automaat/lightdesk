@@ -327,4 +327,4 @@ async fn forget(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
