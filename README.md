@@ -60,6 +60,42 @@ Choose **Raport tygodniowy** and a day in the publication week. In the demo, sel
 
 Meta sync requests [feed follows and Reels total watch time](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights) where supported and counts caption characters before shortening the title. An unsupported metric can fall back to the basic request. Distribution, audience, language, topic, opening and duration require supplied labels or values. Do not infer organic reach from a missing promotion flag.
 
+## Cinebase archive
+
+The optional **Archiwum** tab connects a local [Cinebase](https://github.com/Automaat/cinebase) catalog to the publication history. Cinebase owns the media and Lightroom exports. Lightdesk reads the index and stores private thumbnails, review decisions and links in PostgreSQL. Only use a trusted local catalog. Keep it outside this repository.
+
+### Choose trips on the server
+
+1. Find the numeric trip IDs in Cinebase Studio. Use the catalog namespace from `sqlite3 -readonly /private/catalog.sqlite "SELECT namespace FROM studio_identity WHERE singleton=1"`.
+2. Save the following synthetic example as `~/.config/lightdesk/cinebase.json` with mode 600, substituting the local database location, namespace and permitted trips. The browser cannot supply a path or expand this list.
+
+```json
+{
+  "catalog": "/private/catalog.sqlite",
+  "library": "0123456789abcdef0123456789abcdef",
+  "trips": [1]
+}
+```
+
+3. Restart Lightdesk. Choose **Archiwum**, select the trip and click **Pobierz miniatury**. Repeat **Odśwież z Cinebase** after exports or edits. The connection is manual. A failed refresh keeps the previous cache and disables new matches and permission grants until a successful refresh.
+4. To disconnect, first use **Usuń lokalną kopię wyjazdu** for each trip whose local data should be erased. Remove the configuration and restart. Removing access alone hides cached data. Full history deletion in Instagram settings clears all archive caches and decisions as well. These actions leave Cinebase untouched.
+
+The current adapter uses the pinned Cinebase Rust API with a read-only snapshot, trip events, approved labels, project membership and cached moment thumbnails. Catalogs predating `studio_identity` and trip events can use the legacy adapter. For a legacy catalog on macOS, set `library` to the output of `stat -f 'L-%d-%i' /private/catalog.sqlite`. On Linux use `stat -c 'L-%d-%i' /private/catalog.sqlite`. This pins the local device and inode. Replacing the file requires reconfiguration. A different library key starts separate history. The legacy adapter restricts reads to the trip through the read-only indexed media view and has no event labels. Neither adapter opens original media. No filenames, filesystem paths, precise locations or transcripts are returned.
+
+### Review publication history
+
+- Select a thumbnail to see its stable capture ID, current revision and Cinebase project IDs with versions. Project membership records an editing selection. It does not prove publication.
+- Import actual post statistics before matching old posts. Demo posts are excluded. If an approved label appears in a post title, that candidate is shown first. Select a post or supply an opaque portfolio ID and choose **Zaproponuj powiązanie**. Verify the match and choose **Potwierdź powiązanie** or **Odrzuć**. Corrections can revoke confirmed matches.
+- Uses count distinct confirmed Instagram posts across revisions of the capture. Identical Lightroom JPEG digests also share known usage across permitted trips. Two or more distinct posts count as a repeat. Missing history alone cannot prove that a work has never been published.
+- Permissions start unknown. Review each version separately. A new revision invalidates a positive decision and preserves prior publication evidence. Blocks persist. Missing assets lose their thumbnails and stay visible as history. Only present, allowed items without pending publication matches can be candidates after a successful refresh. Eligibility never triggers posting.
+- Managed JPEGs use Cinebase's export digest. Other JPEGs and clips use a fingerprint of the first preview, indexed duration, media kind and byte count. This fingerprint cannot detect edits that leave all four unchanged. Refreshes are atomic, with a 64 MiB total thumbnail budget per trip.
+
+### Local archive API
+
+- `GET /api/archive` lists permitted trip IDs. `GET /api/archive/{trip}` returns the cached index. `POST /api/archive/{trip}/sync` refreshes it. `GET /api/archive/{trip}/preview/{asset}/{revision}` serves a cached JPEG for the current version.
+- Agents may propose a link via `POST /api/archive/{trip}/review` with JSON fields `asset` (string), `revision`, `kind` (`publication` or `portfolio`), `target` (string), `action` (`suggest`) and `expected` (empty for a new proposal). A portfolio ID permits letters, digits, hyphens and underscores up to 80 characters. Reserve confirmations and rights decisions for human review in the dashboard. The local API trusts processes on this machine. Stale decisions return 409.
+- All writes require `X-Lightdesk: 1`. No external publishing or cloud image analysis runs during archive review.
+
 ## Instagram Login
 
 The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). Lightdesk asks for `instagram_business_basic` and `instagram_business_manage_insights` only. Test app roles and production access separately.

@@ -1,3 +1,6 @@
+[env]
+CARGO_NET_GIT_FETCH_WITH_CLI = "true"
+
 [tools]
 rust = "1.100.1"
 node = "24.22.2"

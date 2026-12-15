@@ -25,3 +25,5 @@ instagram.key
 instagram.id
 lightdesk-history*.json
 lightdesk-week-*.json
+cinebase.json
+*.sqlite*

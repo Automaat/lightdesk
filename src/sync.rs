@@ -355,7 +355,7 @@ async fn clear(app: &App, erase: bool) -> Result<(), Error> {
     let mut db = app.connect().await?;
     let tx = db.transaction().await?;
     if erase {
-        tx.batch_execute("DELETE FROM snapshots;DELETE FROM profile;DELETE FROM daily_reach;
+        tx.batch_execute("DELETE FROM archive_sync;DELETE FROM snapshots;DELETE FROM profile;DELETE FROM daily_reach;
             DELETE FROM account_history;DELETE FROM instagram;INSERT INTO instagram(disabled) VALUES(true);").await?;
     } else {
         tx.execute(
