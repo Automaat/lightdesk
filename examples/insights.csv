@@ -1,10 +1,10 @@
-account_id,media_id,published_at,observed_at,format,title,reach,saves,shares
-100,109,2025-11-26T13:00:00Z,2025-12-03T13:00:00Z,carousel,Wiatr na wydmach,2400,92,28
-100,108,2025-11-23T09:00:00Z,2025-11-30T09:00:00Z,reel,Zanim wstało słońce,6200,102,84
-100,107,2025-11-22T11:00:00Z,2025-11-29T11:00:00Z,image,Latarnia we mgle,1850,42,12
-100,106,2025-11-18T16:00:00Z,2025-11-25T16:00:00Z,carousel,Siedem odcieni wybrzeża,3500,142,54
-100,105,2025-11-16T07:00:00Z,2025-11-23T07:00:00Z,image,Światła przystani,1250,23,7
-100,104,2025-11-12T17:00:00Z,2025-11-19T17:00:00Z,reel,W drodze na północ,4400,70,62
-100,103,2025-11-09T14:00:00Z,2025-11-16T14:00:00Z,carousel,Po drugiej stronie zatoki,2850,121,50
-100,102,2025-11-05T07:00:00Z,2025-11-12T07:00:00Z,image,Samotna łódź,900,20,7
-100,101,2025-11-02T18:00:00Z,2025-11-09T18:00:00Z,reel,Jak powstał ten kadr,5400,124,65
+account_id,media_id,published_at,observed_at,format,title,reach,saves,shares,follows,watch_ms,duration_s,caption_chars,boosted,audience,language,subject,hook
+100,109,2025-11-26T13:00:00Z,2025-12-03T13:00:00Z,carousel,Wiatr na wydmach,2400,92,28,18,,,184,false,podróże,pl,wybrzeże,pytanie
+100,108,2025-11-25T09:00:00Z,2025-12-02T09:00:00Z,reel,Zanim wstało słońce,6200,102,84,,57040000,21,88,false,podróże,pl,poranek,scena
+100,107,2025-11-24T11:00:00Z,2025-12-01T11:00:00Z,image,Latarnia we mgle,1850,42,12,7,,,260,false,krajobraz,pl,wybrzeże,scena
+100,106,2025-11-18T16:00:00Z,2025-11-25T16:00:00Z,carousel,Siedem odcieni wybrzeża,3500,142,54,22,,,203,false,podróże,pl,wybrzeże,pytanie
+100,105,2025-11-16T07:00:00Z,2025-11-23T07:00:00Z,image,Światła przystani,1250,23,7,5,,,90,true,podróże,pl,port,scena
+100,104,2025-11-12T17:00:00Z,2025-11-19T17:00:00Z,reel,W drodze na północ,4400,70,62,,35100000,34,59,false,krajobraz,en,poranek,pytanie
+100,103,2025-11-09T14:00:00Z,2025-11-16T14:00:00Z,carousel,Po drugiej stronie zatoki,2850,121,50,13,,,300,false,krajobraz,pl,wybrzeże,scena
+100,102,2025-11-05T07:00:00Z,2025-11-12T07:00:00Z,image,Samotna łódź,900,20,7,3,,,74,,krajobraz,en,port,scena
+100,101,2025-11-02T18:00:00Z,2025-11-09T18:00:00Z,reel,Jak powstał ten kadr,5400,124,65,,46170000,16,101,false,fotografia,pl,port,pytanie

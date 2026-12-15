@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import "./desk.css";
+  import Weekly from "./Weekly.svelte";
+  let weekly = $state(false);
 
   type Post = {
     media_id: string;
@@ -130,9 +132,6 @@
     input: HTMLInputElement;
   let items = $derived(report?.posts ?? []),
     groups = $derived(report?.groups ?? []);
-  let measured = $derived(groups.filter((g) => g.measured >= 3));
-  let best = $derived(measured[0]),
-    second = $derived(measured[1]);
   let selected = $derived(items.filter((p) => !filter || p.format === filter));
   let latest = $derived(
     items.length
@@ -140,12 +139,6 @@
           Math.max(...items.map((p) => Date.parse(p.observed_at))),
         ).toISOString()
       : "",
-  );
-  let ages = $derived(
-    items.map(
-      (p) =>
-        (Date.parse(p.observed_at) - Date.parse(p.published_at)) / 86400000,
-    ),
   );
   function sum(key: "saves" | "shares") {
     const values = items.flatMap((p) => (p[key] === null ? [] : [p[key]]));
@@ -378,7 +371,19 @@
         ><a href="/example.csv" download>Pobierz wzór CSV ↓</a>
       </div>
     {/if}
-    {#if items.length}
+    <nav class="tabs" aria-label="Widok analityki">
+      <button aria-pressed={!weekly} onclick={() => (weekly = false)}
+        >Przegląd</button
+      >
+      <button aria-pressed={weekly} onclick={() => (weekly = true)}
+        >Raport tygodniowy</button
+      >
+    </nav>
+    {#if weekly}
+      {#key report.sample}
+        <Weekly sample={report.sample} revision={report} />
+      {/key}
+    {:else if items.length}
       <section class="summary" aria-label="Podsumowanie">
         <div><small>Publikacje</small><b>{format(items.length)}</b></div>
         <div><small>Zapisania</small><b>{format(sum("saves"))}</b></div>
@@ -412,32 +417,14 @@
           </p>
         </section>
         <section class="idea">
-          <small>Propozycja na kolejny tydzień</small>
-          {#if best && second && best.rate !== second.rate}
-            <h2>{names[best.format]} do sprawdzenia</h2>
-            <p>
-              W tej próbie najlepszy wynik mają {names[
-                best.format
-              ].toLowerCase()} ({format(best.rate)}). Kolejne są {names[
-                second.format
-              ].toLowerCase()} ({format(second.rate)}).
-            </p>
-            <p>
-              Wybierz jedną serię zdjęć. Przygotuj dwie publikacje w tych
-              formatach i porównaj je po siedmiu dniach.
-            </p>
-          {:else}
-            <h2>Zbierz porównywalne wyniki</h2>
-            <p>
-              Porównaj dwa formaty po siedmiu dniach od publikacji. Potrzebujesz
-              przynajmniej trzech pełnych pomiarów każdego formatu i różnych
-              median.
-            </p>
-          {/if}
-          {#if Math.max(...ages) - Math.min(...ages) > 2}<p>
-              Posty mierzono w różnym wieku. To wskazówka do testu, nie ocena
-              skuteczności.
-            </p>{/if}
+          <small>Raport tygodniowy</small>
+          <h2>Co działa po siedmiu dniach?</h2>
+          <p>
+            Ten przegląd łączy różne terminy pomiaru i rodzaje promocji. W
+            raporcie porównasz posty w tym samym wieku, osobno dla każdego
+            rodzaju dystrybucji.
+          </p>
+          <button onclick={() => (weekly = true)}>Porównaj publikacje →</button>
         </section>
       </div>
       <section class="list">

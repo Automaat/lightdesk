@@ -234,9 +234,18 @@ impl Meta {
                 } else {
                     caption.chars().take(120).collect()
                 };
-                let stats = self
-                    .get(media_id, "insights", &[("metric", "reach,saved,shares")])
-                    .await?;
+                let base = "reach,saved,shares";
+                let metrics = match item["media_product_type"].as_str() {
+                    Some("REELS") => "reach,saved,shares,ig_reels_video_view_total_time",
+                    Some("FEED") => "reach,saved,shares,follows",
+                    _ => base,
+                };
+                let stats = match self.get(media_id, "insights", &[("metric", metrics)]).await {
+                    Err(Error::Meta) if metrics != base => {
+                        self.get(media_id, "insights", &[("metric", base)]).await?
+                    }
+                    response => response?,
+                };
                 let data = stats["data"].as_array().ok_or(Error::Meta)?;
                 let metric = |key: &str| {
                     data.iter()
@@ -253,6 +262,15 @@ impl Meta {
                     reach: metric("reach"),
                     saves: metric("saved"),
                     shares: metric("shares"),
+                    follows: metric("follows"),
+                    watch_ms: metric("ig_reels_video_view_total_time"),
+                    caption_chars: item["caption"].as_str().map(|s| s.chars().count() as i64),
+                    duration_s: None,
+                    boosted: None,
+                    audience: None,
+                    language: None,
+                    subject: None,
+                    hook: None,
                 });
             }
             // Never follow a server-supplied URL with the access token.
@@ -292,12 +310,22 @@ mod tests {
             assert_eq!(h["authorization"],"Bearer example");
             assert!(!q.contains_key("access_token"));
             if q.get("after").map(String::as_str)==Some("tail"){
-                Json(json!({"data":[{"id":"12","media_type":"CAROUSEL_ALBUM","timestamp":"2025-01-03T11:00:00Z"}]}))
+                Json(json!({"data":[{"id":"12","media_type":"CAROUSEL_ALBUM","media_product_type":"FEED","timestamp":"2025-01-03T11:00:00Z"}]}))
             }else{
                 Json(json!({"data":[{"id":"11","media_type":"VIDEO","media_product_type":"REELS","timestamp":"2025-01-02T11:00:00+0000","caption":"Sea\nBirds"}],
                     "paging":{"next":"https://example.invalid","cursors":{"after":"tail"}}}))
             }
-        })).route("/{id}/insights",get(||async{Json(json!({"data":[{"name":"reach","values":[{"value":100}]},{"name":"saved","values":[{"value":0}]}]}))}));
+        })).route("/{id}/insights",get(|Query(q):Query<HashMap<String,String>>|async move{
+            let metric=&q["metric"];
+            if metric.contains("follows"){
+                return Json(json!({"error":{"code":100}}))
+            }
+            let mut rows=vec![json!({"name":"reach","values":[{"value":100}]}),json!({"name":"saved","values":[{"value":0}]})];
+            if metric.contains("ig_reels_video_view_total_time"){
+                rows.push(json!({"name":"ig_reels_video_view_total_time","values":[{"value":92000}]}));
+            }
+            Json(json!({"data":rows}))
+        }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
@@ -314,6 +342,10 @@ mod tests {
         assert_eq!(rows[0].title, "Sea Birds");
         assert_eq!(rows[1].format, "carousel");
         assert_eq!(rows[1].shares, None);
+        assert_eq!(rows[1].follows, None);
+        assert_eq!(rows[1].reach, Some(100));
+        assert_eq!(rows[0].watch_ms, Some(92000));
+        assert_eq!(rows[0].caption_chars, Some(9));
         assert_eq!(rows[0].saves, Some(0));
         assert!(m.get("../", "insights", &[]).await.is_err());
         task.abort()

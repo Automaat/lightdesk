@@ -38,3 +38,15 @@ CREATE TABLE IF NOT EXISTS daily_reach (
   period_end timestamptz PRIMARY KEY,
   reach bigint NOT NULL
 );
+
+ALTER TABLE snapshots
+  ADD COLUMN IF NOT EXISTS follows bigint,
+  ADD COLUMN IF NOT EXISTS watch_ms bigint,
+  ADD COLUMN IF NOT EXISTS duration_s bigint,
+  ADD COLUMN IF NOT EXISTS caption_chars bigint,
+  ADD COLUMN IF NOT EXISTS boosted boolean,
+  ADD COLUMN IF NOT EXISTS audience text,
+  ADD COLUMN IF NOT EXISTS language text,
+  ADD COLUMN IF NOT EXISTS subject text,
+  ADD COLUMN IF NOT EXISTS hook text;
+CREATE INDEX IF NOT EXISTS snapshots_published ON snapshots(published_at);
