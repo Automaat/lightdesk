@@ -265,6 +265,20 @@ CREATE TABLE IF NOT EXISTS portfolio_events (
 CREATE INDEX IF NOT EXISTS portfolio_dates ON portfolio_events(day DESC, seq DESC);
 CREATE INDEX IF NOT EXISTS portfolio_tags ON portfolio_events(tag);
 
+CREATE TABLE IF NOT EXISTS partners (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    owner boolean NOT NULL DEFAULT true REFERENCES instagram(one) ON DELETE CASCADE,
+    enquiry text UNIQUE REFERENCES portfolio_events(event_id) ON DELETE SET NULL,
+    organization text NOT NULL,
+    fit text NOT NULL,
+    offer text NOT NULL,
+    rights text NOT NULL,
+    stage text NOT NULL CHECK (stage IN ('qualified','proposal','negotiation','won','lost')),
+    follow_up date,
+    deadline date,
+    version bigint NOT NULL DEFAULT 1,
+    last_approval timestamptz
+);
 CREATE TABLE IF NOT EXISTS edition_masters (
     library text NOT NULL,
     trip bigint NOT NULL,

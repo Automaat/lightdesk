@@ -410,6 +410,46 @@ Subsequent actions take the offer's current `id` and `version` as strings. Reloa
 - `test` takes `quantity` (1–100 available prints or one license) and returns the mode, summary, URL, quantity, `total_gr` and `charged: false`.
 - `record` requires a print quantity and `confirmed: true`. A stale version prevents a repeated sale from consuming stock twice.
 
+## Partnerships and media kits
+
+Open **Portfolio → Współprace → Przykładowy media kit** for a fictional example that works offline. The local desk stores up to 1,000 opportunities and never sends messages.
+
+1. Choose **Nowa współpraca**. Select an unused qualified portfolio enquiry or enter a company you have qualified independently. The picker shows the latest 100 eligible enquiries. One enquiry can belong to one opportunity. Removing the event unlinks it and preserves the opportunity.
+2. Enter the organization, why the partnership fits your work, what you propose, and the intended commercial usage and restrictions. Keep personal contact information, private correspondence and confidential negotiation notes outside these fields. The draft uses all four fields. The form rejects extra fields and email addresses containing `@`, but cannot detect every kind of personal information.
+3. Set the stage and optional follow-up and decision dates. **Na dziś i zaległe** highlights active records with either date due today or earlier in UTC. Refresh the view after midnight. Won and lost records stay out of reminders and cannot generate proposals until reopened.
+4. Choose **Przygotuj propozycję** to edit the Polish draft. The plain-text option works without Instagram or photos. Edits to the message are temporary. To change the starting draft, edit the opportunity.
+5. For a dated HTML media kit, sync Instagram, [verify Lightroom exports](#prints-and-licensing), enter the public account handle without `@` and select one to three distinct images. Check that the handle belongs to the synced account. The handle is entered manually. A print offer is optional.
+6. Review the exact file, confirm commercial permissions and approve this version for the named organization. Download the TXT or self-contained HTML file. Open HTML locally to print to PDF if needed. Delivery is manual and requires your approval for each message. Never treat a previous download as permission to send another message.
+
+The media kit uses the median daily account reach across available Meta measurements in the 28 UTC dates ending today. It counts the latest period end on each date, includes zero reach, and shows how many days are available. Missing days stay missing. At least one day is required. The latest known follower count in that window includes its observation date when available. Imported post statistics and the demo never populate these figures.
+
+HTML contains the reviewed message, handle, dates, measurements and embedded metadata-free previews. Workflow dates, enquiry IDs, source paths and original files stay out of the generated document. Approval checks the current opportunity version, date, exact content, image revisions and rights. A changed preview requires a new review. Each successful approval advances the version and records a timestamp. An edit clears that timestamp. Removing an opportunity preserves the original portfolio event. Full local history deletion clears all opportunities. Downloaded files remain under your control.
+
+### Local partnership API
+
+Read `GET /api/partners` for `today`, `leads`, eligible `sources` and `metrics`. The separate `GET /api/partners/example` returns the synthetic HTML. Send JSON with `X-Lightdesk: 1` to `POST /api/partners`.
+
+```json
+{
+  "action": "create",
+  "enquiry": null,
+  "details": {
+    "organization": "Coast Studio",
+    "fit": "Our coastal series fits your upcoming sailing exhibition.",
+    "offer": "Six landscape photographs",
+    "rights": "Non-exclusive website use for 12 months in Poland",
+    "stage": "qualified",
+    "follow_up": "2027-01-08",
+    "deadline": "2027-01-15"
+  }
+}
+```
+
+- Supply a qualified event ID in `enquiry` or leave it null for manual qualification. Stages are `qualified`, `proposal`, `negotiation`, `won` and `lost`. Both dates accept null. The follow-up must be on or before the deadline when both are set.
+- `edit` takes the current string `id`, string `version` and complete `details`. Use `remove` with the same identifiers.
+- `preview` takes a `proposal` containing `id`, `version`, `message` (up to 2,500 characters) and optional `kit`. For HTML, provide `kit.handle` and `kit.images`. Each image contains only the string fields `trip`, `asset`, `revision` and `destination` from a verified `/api/editions` source.
+- Only after explicit review, send `approve` with the identical `proposal`, the preview fingerprint in `expected`, and both `commercial` and `confirmed` set to true. Use the returned `content` and `format` locally. A stale approval returns 409. No endpoint sends the result to a third party.
+
 ## Private inbox
 
 Open **Skrzynka → Zobacz przykład** to try synthetic conversations without Instagram. The inbox accepts incoming text only. It never sends replies, marks Instagram messages as seen, follows users or likes comments. Live delivery is off by default.

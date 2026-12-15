@@ -9,10 +9,12 @@
   import Archive from "./Archive.svelte";
   import Planner from "./Planner.svelte";
   import Interest from "./Interest.svelte";
+  import Partners from "./Partners.svelte";
   const sections = {
     campaigns: "Kampanie i wyniki",
     editions: "Wydruki i licencje",
     interest: "Listy zainteresowania",
+    partners: "Współprace",
   };
   let portfolio = $state<keyof typeof sections>("campaigns");
   let sourceTag = $state("");
@@ -109,7 +111,7 @@
     if (
       action === "erase" &&
       !confirm(
-        "Usunąć całą lokalną historię, dane portfolio i sprzedaży, skrzynkę, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+        "Usunąć całą lokalną historię, dane portfolio, współprac i sprzedaży, skrzynkę, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
       )
     )
       return;
@@ -473,7 +475,9 @@
           >
         {/each}
       </nav>
-      {#if portfolio === "interest"}
+      {#if portfolio === "partners"}
+        <Partners />
+      {:else if portfolio === "interest"}
         <Interest {campaigns} />
       {:else if portfolio === "editions"}
         <Editions

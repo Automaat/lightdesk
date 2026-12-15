@@ -35,7 +35,12 @@ pub(super) async fn invalidate(
     Ok(())
 }
 
-async fn current(cfg: Arc<Config>, trip: i64, asset: i64, revision: &str) -> Result<(), Error> {
+pub(super) async fn current(
+    cfg: Arc<Config>,
+    trip: i64,
+    asset: i64,
+    revision: &str,
+) -> Result<(), Error> {
     let actual = tokio::task::spawn_blocking(move || cfg.read(trip))
         .await
         .map_err(|_| Error::Offline)?
