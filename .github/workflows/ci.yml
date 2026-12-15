@@ -43,5 +43,6 @@ jobs:
           cargo install --locked --debug --root "$RUNNER_TEMP/renderer" --git https://github.com/Automaat/cinebase --rev 7fb93f6df83d7d05117bcd33c232dcf3c4e0795f cinebase
       - run: mise run ci
         env:
+          LIGHTDESK_TEST_BACKUP_CONTAINER: ${{ job.services.postgres.id }}
           LIGHTDESK_TEST_CINEBASE: ${{ runner.temp }}/renderer/bin/cinebase
           LIGHTDESK_TEST_TOOLS: /usr/bin

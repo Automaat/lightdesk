@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS instagram (
   CHECK ((credential IS NULL) = (expires_at IS NULL))
 );
 INSERT INTO instagram DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS provider_calls (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner boolean NOT NULL DEFAULT true REFERENCES instagram(one) ON DELETE CASCADE,
+  started timestamptz NOT NULL DEFAULT now(),
+  estimate_gr integer CHECK(estimate_gr >= 0),
+  succeeded boolean
+);
+CREATE INDEX IF NOT EXISTS provider_started ON provider_calls(started);
 CREATE TABLE IF NOT EXISTS agent_reads (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   owner boolean NOT NULL DEFAULT true REFERENCES instagram(one) ON DELETE CASCADE,

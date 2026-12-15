@@ -25,6 +25,52 @@ docker compose --env-file "$HOME/.config/lightdesk/db.env" stop
 
 Only run on a trusted single-user machine. Other local processes can reach the interface. Do not expose it on a public interface. Keep credentials, account exports, media and database backups outside the checkout. Only commit synthetic examples.
 
+## Private operations
+
+Select **Stan usług** or **Wymaga uwagi** in the header. Check the last Meta measurement, next attempt, failed syncs, unavailable trips, publication queue, backup time and copy model usage. A missing backup or one older than seven days raises a reminder. Use **Plan tygodnia** for individual publication decisions. Verify uncertain sends on Instagram before trying again.
+
+- `GET /api/health` checks the database within three seconds. A healthy response is HTTP 204. Database failure returns 503. During startup the service waits for an unavailable local database. A rejected login or migration error stops startup.
+- `GET /api/operations` returns counts and timestamps. Queues and archive counts respect the configured trips. Failure reasons are fixed categories. The panel checks once a minute and when connectivity returns. A failed operation is never replayed by the panel.
+- **Powiadamiaj w tej karcie** requests browser permission for generic status changes while the page is running. The preference ends when you reload. In-page warnings still work without permission. There is no background push or external delivery.
+- To estimate text selection costs, optionally set `cost_per_call_gr` in the private `copy-provider.json` to an integer number of PLN groszy per attempted selection. Use zero for a known free model. Leave it out for unknown pricing. The last 30 days include failed attempts and calls without results. The estimate sums only priced attempts, excludes other providers and can differ from invoices. The usage table stores no prompt, reply or model credentials. Full account erasure clears it.
+
+### Backup and recovery
+
+Use a local Docker context and the default Compose container `lightdesk-db-1`. Run the following in a trusted checkout, replacing the example ID with the one printed by the first command. Installed binaries also accept `lightdesk backup` and `lightdesk restore ID`.
+
+```sh
+mise run backup
+mise run restore 1700000000000000
+```
+
+- Backup streams a [custom PostgreSQL dump](https://www.postgresql.org/docs/18/app-pgdump.html) of the public schema into `~/.local/share/lightdesk/backups/<id>/`. The ID is UTC microseconds. The directory uses mode 700 and files use mode 600. Only completed directories are listed. The dashboard timestamp reflects creation. Restore checks the SHA-256 digest.
+- Dumps contain private messages, renders and account state. They are **unencrypted**. Use encrypted storage, keep a separate protected copy off the Mac and rotate backups manually. Deleting history in the dashboard leaves existing backups intact. Save private configuration and Cinebase media separately. This release installs no scheduled backup job.
+- Restore only trusted archives. A digest detects corruption, while a [PostgreSQL restore](https://www.postgresql.org/docs/18/app-pgrestore.html) can execute SQL from the dump. Restore always creates a new `lightdesk_restore_<timestamp>` database. It clears stored login credentials and incoming webhook bindings, disables sync, pauses publishing, cancels queued and processing jobs, and marks in-flight sends uncertain. Use only a recovery database from a successfully completed command.
+- Check the recovered account, plan counts and uncertain jobs before cutover. Stop Lightdesk, MCP clients and any other database clients. From a separate maintenance connection to `postgres`, rename the existing `lightdesk` database to an unused rollback name, then rename the verified recovery database to `lightdesk`. Restart, check health, review pending work against Instagram and reconnect the account before enabling automation. To roll back, stop clients and reverse the renames. Keep the old database until verification is complete.
+- CI runs a restore drill on synthetic data in disposable databases. To include it locally, set `LIGHTDESK_TEST_BACKUP_CONTAINER` to the local Compose container name for the test run. The drill checks queue quarantine, source preservation and corruption rejection.
+
+### Optional Tailscale access
+
+All listeners bind to loopback. Keep the Mac restricted to trusted local processes. Use [Tailscale Serve identity headers](https://tailscale.com/docs/features/tailscale-serve) only on the dedicated listener. Any local process on the Mac can supply headers directly. The authorized user has the full dashboard, including write actions.
+
+| Port | Purpose | Allowed upstream |
+| --- | --- | --- |
+| 8790 | Local dashboard and health | Local browser only |
+| 8791 | Optional signed Instagram inbox | Exact webhook path only |
+| 8792 | Optional private dashboard | Tailscale Serve over HTTPS only |
+| 8793 | Optional Instagram Login | Exact OAuth callback path only |
+
+1. Restrict tailnet access to the intended user and device. Check existing Serve handlers first. Put the exact lowercase HTTPS host including any nonstandard port and the exact Tailscale user login in `~/.config/lightdesk/tailnet.json` with mode 600. Use the actual machine name and identity in place of these synthetic values.
+
+```json
+{"host":"desk.example.ts.net:8443","login":"photographer@example.invalid"}
+```
+
+2. Restart Lightdesk. On an unused port, configure a [private HTTPS reverse proxy](https://tailscale.com/docs/reference/tailscale-cli/serve) with `tailscale serve --bg --https=8443 http://127.0.0.1:8792`. Open the matching HTTPS URL on a signed-in device. The listener checks the forwarded host, protocol and login for every request. Writes also require the same origin and the Lightdesk header. Tagged clients without a login are denied. Never use Funnel for this service.
+3. Disable only this handler with `tailscale serve --https=8443 off`. Remove the private config and restart to close port 8792. Keep account login on the Mac. The callback redirects to the Mac's local dashboard.
+
+**Upgrade note** · If you previously forwarded Instagram Login to port 8790, move only its exact callback path to port 8793. The dashboard no longer accepts OAuth callbacks. Keep the existing public redirect URI unchanged.
+
 ## Import a snapshot
 
 Download the [CSV template](examples/insights.csv) and replace every example row. An array of JSON objects with the same keys also works. This is a normalized interchange format, not a parser for arbitrary Instagram downloads. Keep identifiers as text in spreadsheets to avoid precision loss.
@@ -302,7 +348,7 @@ Reviewed on 2026-12-15. All four workflows currently end at download. Each futur
 
 The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). By default Lightdesk asks only for `instagram_business_basic` and `instagram_business_manage_insights`. Test app roles and production access separately.
 
-1. Choose a trusted HTTPS address reachable by the Mac's browser. Forward only GET requests for the exact path `/api/instagram/callback` to the same path on `http://127.0.0.1:8790`. Preserve the query and set the upstream Host to `127.0.0.1:8790`. Disable request logging for that route. Keep the dashboard and all other routes private. The app does not set up a proxy or DNS.
+1. Choose a trusted HTTPS address reachable by the Mac's browser. Forward only GET requests for the exact path `/api/instagram/callback` to the same path on `http://127.0.0.1:8793`. Preserve the query. Disable request logging for that route. Keep the dashboard and all other routes private. The app does not set up a proxy or DNS.
 2. Register the exact HTTPS callback in the Instagram app settings. Store the Instagram App ID, secret and callback in `~/.config/lightdesk/instagram-app.json` on the server. Use mode 700 for the directory and 600 for the file. The following example is synthetic.
 
 ```json

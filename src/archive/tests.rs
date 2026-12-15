@@ -223,7 +223,7 @@ async fn check_curation(app: &App, cfg: &Arc<Config>) {
     let _ = save(1, 4, "normal", "Żagle").await.unwrap();
 }
 
-pub(super) async fn db_fixture() -> (App, tokio_postgres::Client, String) {
+pub(crate) async fn db_fixture() -> (App, tokio_postgres::Client, String) {
     let mut db = crate::database().unwrap();
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);

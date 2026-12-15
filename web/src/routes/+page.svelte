@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import "./desk.css";
+  import Operations from "./Operations.svelte";
   import Editions from "./Editions.svelte";
   import Portfolio from "./Portfolio.svelte";
   import Inbox from "./Inbox.svelte";
@@ -278,24 +279,25 @@
   });
 </script>
 
-<header>
-  <div class="wrap bar">
-    <strong class="logo"
-      ><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"
-        ><circle cx="16" cy="16" r="16" fill="#204b3c" /><circle
-          cx="16"
-          cy="15"
-          r="8"
-          fill="#ebbb74"
-        /><path stroke="#204b3c" stroke-width="2" d="M5 18h22m-22 4h22" /><path
-          stroke="#ebbb74"
-          d="M6 20h20m-16 4h12"
-        /></svg
-      >Lightdesk</strong
-    >
-    <span class="local"><i></i> Tylko lokalnie</span>
-  </div>
-</header>
+<Operations
+  recovered={() => {
+    if (!busy && !report) void request("report");
+  }}
+>
+  <strong class="logo"
+    ><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"
+      ><circle cx="16" cy="16" r="16" fill="#204b3c" /><circle
+        cx="16"
+        cy="15"
+        r="8"
+        fill="#ebbb74"
+      /><path stroke="#204b3c" stroke-width="2" d="M5 18h22m-22 4h22" /><path
+        stroke="#ebbb74"
+        d="M6 20h20m-16 4h12"
+      /></svg
+    >Lightdesk</strong
+  >
+</Operations>
 <main class="wrap">
   <div class="bar hero">
     <div>
