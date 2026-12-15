@@ -1,2 +1,64 @@
-# lightdesk
-Private photography publishing desk for Instagram insights, editorial planning and sales
+# Lightdesk
+
+[![CI](https://github.com/Automaat/lightdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/Automaat/lightdesk/actions/workflows/ci.yml)
+
+Lightdesk is a local Instagram analytics desk for photographers. Compare how often people save and share your work and choose a format to test next. This first release has no publishing, messaging or engagement actions.
+
+## Run locally
+
+Install mise, Docker with Compose and OpenSSL. Run from a trusted checkout.
+
+```sh
+mise trust
+mise install
+mise run setup
+mise run start
+```
+
+Open [the dashboard](http://127.0.0.1:8790/). The Polish interface shows a labeled synthetic example when the database is empty. Select a format bar to filter the table. Use **Importuj dane** to replace the demonstration with your own report. The demo never seeds the database.
+
+The Rust service serves a static SvelteKit build on loopback. PostgreSQL 18 runs in the Compose project `lightdesk` with a persistent volume and local port 55439. Setup creates a random database password in `~/.config/lightdesk/db.env`. Keep that file for future starts. Stop the app with Ctrl+C and use the following command to stop the database while retaining its volume.
+
+```sh
+docker compose --env-file "$HOME/.config/lightdesk/db.env" stop
+```
+
+Only run on a trusted single-user machine. Other local processes can reach the interface. Do not expose it on a public interface. Keep credentials, account exports, media and database backups outside the checkout. Only commit synthetic examples.
+
+## Import a snapshot
+
+Download the [CSV template](examples/insights.csv) and replace every example row. An array of JSON objects with the same keys also works. This is a normalized interchange format, not a parser for arbitrary Instagram downloads. Keep identifiers as text in spreadsheets to avoid precision loss.
+
+| Field | Meaning |
+| --- | --- |
+| `account_id`, `media_id` | Numeric strings from Instagram. The sample account ID 100 is reserved. |
+| `published_at`, `observed_at` | Publication time and time of measurement, RFC 3339 with UTC offset. |
+| `format` | `image`, `carousel`, `reel` or `video`. |
+| `title` | A short, single-line label, up to 240 characters. |
+| `reach`, `saves`, `shares` | Nonnegative counts. Leave unavailable fields blank in CSV or use null in JSON. |
+
+- A batch contains at most 2,000 observations and 4 MiB. Validation precedes the transaction. Duplicate media/time pairs in one batch are rejected.
+- The first successful import binds the database to one account. Use the same ID for Meta sync. A repeat measurement replaces its row. Later observations preserve the original history.
+- The report uses the latest observation of each of the 2,000 most recent posts. Sums include available values. The format score is the median of 1,000 × (saves + shares) / reach per post. Posts missing any of these values or with zero reach are excluded from the score.
+- A comparison requires two formats with at least three measured posts each and different top medians. Treat it as a prompt for an experiment. Age, paid distribution and topic can explain differences. Compare similar posts after the same time interval.
+
+## Optional read-only Instagram connection
+
+Follow [Meta's professional account insights guide](https://developers.facebook.com/documentation/instagram-platform/insights) and [media metric reference](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights). Obtain an Instagram Login user token with `instagram_business_basic` and `instagram_business_manage_insights` for an authorized professional account. Keep it out of the browser and repository.
+
+1. Save the numeric Instagram user ID in `~/.config/lightdesk/instagram.id` and the token alone in `~/.config/lightdesk/instagram.token`. Restrict both files to owner read/write. Alternatively provide both `LIGHTDESK_IG_ID` and `LIGHTDESK_IG_TOKEN_FILE` at process startup.
+2. Restart Lightdesk. Choose **Pobierz z Meta**. The server reads up to three pages of ten recent posts, then requests reach, saves and shares per supported item from Graph API v27.0. Stories and ads are skipped when identified.
+3. On an unexpected API failure, no partial batch is committed. Check permissions, account ID, quota and expiry. To disconnect, remove the token from the configuration, revoke it with Meta and restart. Existing observations stay local.
+
+Automatic token renewal, account-level history and scheduled polling are tracked in [#4](https://github.com/Automaat/lightdesk/issues/4). The repository tests use a simulated Graph endpoint. Live account verification requires a configured account.
+
+## Development
+
+- `mise run ci` checks workflow syntax, Rust formatting, Clippy, tests, web formatting, type diagnostics and the static build.
+- `mise run db-test` exercises the real PostgreSQL schema after setup. CI enables it via `LIGHTDESK_DB_TEST` using an ephemeral database. The test creates and removes its own isolated schema.
+- `mise run build` builds the static site and release executable. Run the binary from a directory containing `web/build`.
+- Local API reads use `GET /api/report` and `GET /api/demo`. Send CSV or JSON as the raw body of `POST /api/import`. Use `POST /api/sync` for a configured account. Writes require `X-Lightdesk: 1`.
+
+## Roadmap
+
+Follow [the publishing and business roadmap](https://github.com/Automaat/lightdesk/issues/1) for account audits, a Cinebase archive connector, weekly planning, approved publishing, experiments, commercial enquiries, prints and licensing. Cinebase owns original media, editing and rendering. Lightdesk owns the publication record and its outcomes.

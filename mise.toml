@@ -1,0 +1,30 @@
+[tools]
+rust = "1.100.1"
+node = "24.22.2"
+actionlint = "1.7.12"
+
+[tasks.setup]
+description = "Start the private PostgreSQL database and install web dependencies"
+run = ["sh scripts/setup.sh", "npm ci --prefix web"]
+
+[tasks.build]
+run = ["npm run build --prefix web", "cargo build --locked --release"]
+
+[tasks.start]
+run = ["npm run build --prefix web", "cargo run --locked --release"]
+
+[tasks.ci]
+run = [
+  "actionlint",
+  "cargo fmt --all -- --check",
+  "cargo clippy --locked --all-targets -- -D warnings",
+  "cargo test --locked",
+  "npm ci --prefix web",
+  "npm run lint --prefix web",
+  "npm run check --prefix web",
+  "npm run build --prefix web",
+]
+
+[tasks.db-test]
+env = { LIGHTDESK_DB_TEST = "1" }
+run = "cargo test --locked database_snapshots"

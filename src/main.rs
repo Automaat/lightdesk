@@ -1,0 +1,336 @@
+mod data;
+mod meta;
+
+use anyhow::{Context, Result};
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Request, State},
+    http::{Method, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use data::{Post, Report, report};
+use std::{env, fs, sync::Arc};
+use tokio::sync::Mutex;
+use tokio_postgres::{Client, NoTls};
+use tower_http::services::ServeDir;
+
+const EXAMPLE: &str = include_str!("../examples/insights.csv");
+
+#[derive(Debug)]
+enum Error {
+    Invalid,
+    Account,
+    Database,
+    Meta,
+    NotConnected,
+    Busy,
+    Sample,
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let (status, msg) = match self {
+            Self::Invalid => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź nagłówki, daty, formaty i liczby. Maksymalnie 2000 unikalnych pomiarów z jednego konta.",
+            ),
+            Self::Sample => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "To plik demonstracyjny. Zastąp przykłady własnymi danymi i identyfikatorem konta.",
+            ),
+            Self::Account => (
+                StatusCode::CONFLICT,
+                "To inne konto niż zapisane w tej bazie.",
+            ),
+            Self::Database => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Baza danych jest niedostępna.",
+            ),
+            Self::Busy => (StatusCode::CONFLICT, "Synchronizacja już trwa."),
+            Self::NotConnected => (
+                StatusCode::PRECONDITION_FAILED,
+                "Skonfiguruj dostęp do Meta na komputerze.",
+            ),
+            Self::Meta => (
+                StatusCode::BAD_GATEWAY,
+                "Nie udało się pobrać danych. Sprawdź token, ID konta, uprawnienia i limit Meta. Nie zapisano częściowego importu.",
+            ),
+        };
+        (status, msg).into_response()
+    }
+}
+impl From<tokio_postgres::Error> for Error {
+    fn from(_: tokio_postgres::Error) -> Self {
+        Self::Database
+    }
+}
+
+#[derive(Clone)]
+struct App {
+    db: tokio_postgres::Config,
+    meta: Option<Arc<meta::Meta>>,
+    sync: Arc<Mutex<()>>,
+}
+impl App {
+    async fn connect(&self) -> Result<Client, tokio_postgres::Error> {
+        let (db, conn) = self.db.connect(NoTls).await?;
+        tokio::spawn(async move {
+            if conn.await.is_err() {
+                eprintln!("Database connection closed")
+            }
+        });
+        Ok(db)
+    }
+
+    async fn save(&self, rows: &[Post]) -> Result<(), Error> {
+        data::validate(rows)?;
+        let account = &rows[0].account_id;
+        if account == "100" {
+            return Err(Error::Sample);
+        }
+        let mut db = self.connect().await?;
+        let tx = db.transaction().await?;
+        tx.execute(
+            "INSERT INTO profile(account_id) VALUES($1) ON CONFLICT DO NOTHING",
+            &[account],
+        )
+        .await?;
+        let current: String = tx
+            .query_one("SELECT account_id FROM profile FOR UPDATE", &[])
+            .await?
+            .get(0);
+        if &current != account {
+            return Err(Error::Account);
+        }
+        let insert = tx.prepare(
+            "INSERT INTO snapshots(media_id,observed_at,published_at,format,title,reach,saves,shares)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(media_id,observed_at) DO UPDATE SET
+         published_at=excluded.published_at,format=excluded.format,title=excluded.title,
+         reach=excluded.reach,saves=excluded.saves,shares=excluded.shares",
+        ).await?;
+        for p in rows {
+            tx.execute(
+                &insert,
+                &[
+                    &p.media_id,
+                    &p.observed_at,
+                    &p.published_at,
+                    &p.format,
+                    &p.title,
+                    &p.reach,
+                    &p.saves,
+                    &p.shares,
+                ],
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}
+async fn dashboard(State(app): State<App>) -> Result<Json<Report>, Error> {
+    let db = app.connect().await?;
+    let rows = db
+        .query(
+            "SELECT * FROM (SELECT DISTINCT ON(media_id) * FROM snapshots
+      ORDER BY media_id, observed_at DESC) latest CROSS JOIN profile
+      ORDER BY published_at DESC,media_id LIMIT 2000",
+            &[],
+        )
+        .await?;
+    let posts = rows
+        .into_iter()
+        .map(|r| Post {
+            account_id: r.get("account_id"),
+            media_id: r.get("media_id"),
+            format: r.get("format"),
+            title: r.get("title"),
+            published_at: r.get("published_at"),
+            observed_at: r.get("observed_at"),
+            reach: r.get("reach"),
+            saves: r.get("saves"),
+            shares: r.get("shares"),
+        })
+        .collect();
+    Ok(Json(report(posts, app.meta.is_some(), false)))
+}
+async fn import(State(app): State<App>, body: String) -> Result<Json<Report>, Error> {
+    app.save(&data::parse(&body)?).await?;
+    dashboard(State(app)).await
+}
+async fn sync(State(app): State<App>) -> Result<Json<Report>, Error> {
+    let lock = app.sync.clone();
+    let _guard = lock.try_lock().map_err(|_| Error::Busy)?;
+    let source = app.meta.as_ref().ok_or(Error::NotConnected)?;
+    let rows = source.fetch().await?;
+    if !rows.is_empty() {
+        app.save(&rows).await?
+    }
+    dashboard(State(app)).await
+}
+async fn demo(State(app): State<App>) -> Result<Json<Report>, Error> {
+    Ok(Json(report(
+        data::parse(EXAMPLE)?,
+        app.meta.is_some(),
+        true,
+    )))
+}
+fn denied(req: &Request<Body>) -> bool {
+    let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
+    !matches!(header("host"), Some("127.0.0.1:8790" | "localhost:8790"))
+        || matches!(header("sec-fetch-site"), Some("cross-site" | "same-site"))
+        || (req.method() == Method::POST && header("x-lightdesk") != Some("1"))
+}
+async fn local(req: Request<Body>, next: Next) -> Response {
+    if denied(&req) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut res = next.run(req).await;
+    res.headers_mut()
+        .insert("cache-control", "no-store".parse().unwrap());
+    res.headers_mut()
+        .insert("x-frame-options", "DENY".parse().unwrap());
+    res.headers_mut()
+        .insert("x-content-type-options", "nosniff".parse().unwrap());
+    res
+}
+
+fn config_dir() -> Option<std::path::PathBuf> {
+    env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config/lightdesk"))
+}
+
+fn database() -> Result<tokio_postgres::Config> {
+    let mut db = tokio_postgres::Config::new();
+    let password = env::var("LIGHTDESK_DB_PASSWORD")
+        .ok()
+        .or_else(|| {
+            let content = fs::read_to_string(config_dir()?.join("db.env")).ok()?;
+            Some(
+                content
+                    .trim()
+                    .strip_prefix("LIGHTDESK_DB_PASSWORD=")?
+                    .to_owned(),
+            )
+        })
+        .context("run mise run setup first")?;
+    db.host("127.0.0.1")
+        .port(55439)
+        .user("lightdesk")
+        .dbname("lightdesk")
+        .password(password);
+    Ok(db)
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let db = database()?;
+    let app = App {
+        db,
+        meta: meta::Meta::from_env()?.map(Arc::new),
+        sync: Arc::default(),
+    };
+    app.connect()
+        .await?
+        .batch_execute(include_str!("schema.sql"))
+        .await?;
+    let routes = Router::new()
+        .route("/api/report", get(dashboard))
+        .route("/api/demo", get(demo))
+        .route("/api/import", post(import))
+        .route("/api/sync", post(sync))
+        .route(
+            "/example.csv",
+            get(|| async {
+                (
+                    [
+                        ("content-type", "text/csv; charset=utf-8"),
+                        ("content-disposition", "attachment; filename=lightdesk.csv"),
+                    ],
+                    EXAMPLE,
+                )
+            }),
+        )
+        .fallback_service(ServeDir::new("web/build"))
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(middleware::from_fn(local))
+        .with_state(app);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:8790").await?;
+    println!("Lightdesk http://127.0.0.1:8790");
+    axum::serve(listener, routes).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_same_origin_writes() {
+        let mut r = Request::builder()
+            .method("POST")
+            .header("Host", "localhost:8790")
+            .body(Body::empty())
+            .unwrap();
+        assert!(denied(&r));
+        r.headers_mut().insert("x-lightdesk", "1".parse().unwrap());
+        assert!(!denied(&r));
+        r.headers_mut()
+            .insert("sec-fetch-site", "cross-site".parse().unwrap());
+        assert!(denied(&r));
+        r.headers_mut()
+            .insert("host", "example.invalid".parse().unwrap());
+        r.headers_mut().remove("sec-fetch-site");
+        assert!(denied(&r));
+    }
+    #[tokio::test]
+    async fn database_snapshots() {
+        if env::var_os("LIGHTDESK_DB_TEST").is_none() {
+            return;
+        }
+        let mut db = database().unwrap();
+        let schema = format!("test_{}", chrono::Utc::now().timestamp_micros());
+        db.options(format!("-c search_path={schema}"));
+        let app = App {
+            db,
+            meta: None,
+            sync: Arc::default(),
+        };
+        let client = app.connect().await.unwrap();
+        client
+            .batch_execute(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
+        client
+            .batch_execute(include_str!("schema.sql"))
+            .await
+            .unwrap();
+        let mut rows = data::parse(EXAMPLE).unwrap();
+        assert!(matches!(app.save(&rows).await, Err(Error::Sample)));
+        for row in &mut rows {
+            row.account_id = "101".into();
+        }
+        app.save(&rows).await.unwrap();
+        app.save(&rows).await.unwrap();
+        let mut revised = rows[0].clone();
+        revised.observed_at += chrono::Duration::days(1);
+        revised.saves = Some(240);
+        app.save(&[revised]).await.unwrap();
+        app.save(&rows).await.unwrap();
+        let latest = dashboard(State(app.clone())).await.unwrap().0;
+        assert_eq!(latest.posts.len(), 9);
+        assert_eq!(latest.posts[0].saves, Some(240));
+        rows[0].account_id = "102".into();
+        assert!(matches!(app.save(&rows[..1]).await, Err(Error::Account)));
+        let n: i64 = client
+            .query_one("SELECT count(*) FROM snapshots", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(n, 10);
+        client
+            .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+    }
+}
