@@ -161,3 +161,29 @@ CREATE TABLE IF NOT EXISTS post_reviews (
   FOREIGN KEY(library,monday) REFERENCES weekly_plans ON DELETE CASCADE,
   CHECK((decision='approve') = (slot_time IS NOT NULL))
 );
+
+ALTER TABLE instagram ADD COLUMN IF NOT EXISTS publishing_paused boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS publication_jobs (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    library text NOT NULL,
+    monday date NOT NULL,
+    day smallint NOT NULL CHECK(day BETWEEN 0 AND 6),
+    trips bigint[] NOT NULL,
+    approval text NOT NULL,
+    live boolean NOT NULL DEFAULT false,
+    local_time text NOT NULL,
+    due timestamptz NOT NULL,
+    next_run timestamptz NOT NULL,
+    phase text NOT NULL DEFAULT 'queued' CHECK(phase IN
+      ('queued','processing','sending','published','uncertain','simulated','blocked','cancelled')),
+    attempts integer NOT NULL DEFAULT 0,
+    container text,
+    media text,
+    problem text,
+    UNIQUE(approval,live),
+    FOREIGN KEY(library,monday) REFERENCES weekly_plans ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS publication_due ON publication_jobs(library,next_run)
+    WHERE phase IN ('queued','processing','sending');
+CREATE UNIQUE INDEX IF NOT EXISTS publication_slot ON publication_jobs(library,monday,day)
+    WHERE live AND phase IN ('queued','processing','sending','published','uncertain');

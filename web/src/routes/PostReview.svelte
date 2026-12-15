@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { phases, type Publications } from "./publications.svelte";
   const labels = {
     pending: "Do sprawdzenia",
     approve: "Zaakceptowano",
@@ -45,6 +46,7 @@
     edit,
     busy = $bindable(),
     elapsed = $bindable(),
+    queue,
   }: {
     week: string;
     version: string;
@@ -52,6 +54,7 @@
     edit: (d: number) => void;
     busy: boolean;
     elapsed: Record<string, number>;
+    queue: Publications;
   } = $props();
   let view = $state("Kalendarz"),
     data = $state<Board>(),
@@ -200,7 +203,7 @@
     >
   </div>
   <p class="foot">
-    Sprawdzasz zapisane wersje. Akceptacja nie uruchamia publikacji.
+    Akceptacja zapisuje wybór. Publikacja wymaga osobnego zaplanowania.
   </p>
   {#if data}
     {#if data.account}<p>Konto Instagram · {data.account}</p>
@@ -342,6 +345,88 @@
           {/if}
           <button disabled={busy} onclick={() => edit(item.day)}>Edytuj</button>
         </div>
+        {#if item.state === "approve" && item.at && item.text && item.channel}
+          {@const entries =
+            queue.data?.jobs.filter((j) => j.approval === item.expected) ?? []}
+          {@const localTime =
+            item.at.slice(0, 16).replace("T", " ") + " UTC" + item.at.slice(19)}
+          {@const caption = [item.text.hook, item.text.caption, item.text.cta]
+            .filter((s) => s.trim())
+            .join("\n\n")}
+          <details class="handoff">
+            <summary>Pobierz do publikacji ręcznej</summary>
+            <div class="line">
+              {#if item.channel === "feed"}
+                {#each item.text.alt as _, i}
+                  <a
+                    download={"slide-" + (i + 1) + ".jpg"}
+                    href={base + "portrait-" + (i + 1) + ".jpg"}
+                    >Slajd {i + 1} ↓</a
+                  >
+                {/each}
+              {:else}
+                <a download="video.mp4" href={base + "preview.mp4"}>Film ↓</a>
+                <a download="cover.jpg" href={base + "cover.jpg"}>Okładka ↓</a>
+              {/if}
+              <a
+                download="post.txt"
+                href={"data:text/plain;charset=utf-8," +
+                  encodeURIComponent(
+                    caption +
+                      "\n\n" +
+                      item.text.alt.map((s, i) => i + 1 + ". " + s).join("\n"),
+                  )}>Tekst i opisy ↓</a
+              >
+            </div>
+          </details>
+          {#each entries as job}
+            <p role="status">
+              {job.live ? "Instagram" : "Symulacja"} · {phases[job.phase]}
+            </p>
+          {/each}
+          {#if queue.data && !queue.data.paused && Date.parse(item.at) > Date.now()}
+            <div class="line">
+              {#if !entries.some((j) => !j.live)}
+                <button
+                  disabled={busy || queue.busy}
+                  onclick={() => queue.schedule(week, item.expected, false, "")}
+                  >Zaplanuj symulację</button
+                >
+              {/if}
+              {#if queue.data.live && !entries.some((j) => j.live)}
+                <button
+                  disabled={busy || queue.busy}
+                  onclick={() =>
+                    queue.schedule(
+                      week,
+                      item.expected,
+                      true,
+                      "Konto " +
+                        data?.account +
+                        " · " +
+                        localTime +
+                        " · " +
+                        slot.pillar,
+                    )}>Zaplanuj na Instagramie</button
+                >
+              {/if}
+            </div>
+          {/if}
+          {#if item.channel === "stories"}<p class="foot">
+              Relacja wymaga konta firmowego. API wyśle wyłącznie film bez
+              tekstu i naklejek.
+            </p>
+          {:else if item.channel === "reels"}<p class="foot">
+              Rolka zawiera film bez dźwięku, okładkę i podpis. Opisy
+              alternatywne pozostaną lokalne.
+            </p>{/if}
+          {#if entries.some( (j) => ["blocked", "cancelled"].includes(j.phase) )}<p
+              class="foot"
+            >
+              Ponowne zaplanowanie wymaga cofnięcia akceptacji i nowej decyzji.
+            </p>{/if}
+          {#if queue.error}<p class="error">{queue.error}</p>{/if}
+        {/if}
       </article>
     {:else}
       <p class="banner">
@@ -354,6 +439,16 @@
 </section>
 
 <style>
+  .handoff {
+    margin: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  .handoff a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 6px;
+  }
   section {
     overflow-wrap: anywhere;
   }

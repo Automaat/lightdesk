@@ -81,6 +81,10 @@ impl App {
         Ok(self.connected(&state(&self.connect().await?).await?))
     }
 
+    pub(crate) async fn publisher(&self) -> Result<Meta, Error> {
+        self.source(&state(&self.connect().await?).await?).await
+    }
+
     async fn source(&self, row: &Row) -> Result<Meta, Error> {
         if !self.connected(row) {
             return Err(Error::NotConnected);
@@ -358,6 +362,11 @@ async fn clear(app: &App, erase: bool) -> Result<(), Error> {
         tx.batch_execute("DELETE FROM weekly_plans;DELETE FROM archive_sync;DELETE FROM snapshots;DELETE FROM profile;DELETE FROM daily_reach;
             DELETE FROM account_history;DELETE FROM instagram;INSERT INTO instagram(disabled) VALUES(true);").await?;
     } else {
+        tx.batch_execute(
+            "UPDATE publication_jobs SET phase='cancelled' WHERE phase IN ('queued','processing');
+            UPDATE publication_jobs SET phase='uncertain' WHERE phase='sending';",
+        )
+        .await?;
         tx.execute("DELETE FROM post_reviews WHERE decision='approve'", &[])
             .await?;
         tx.execute(

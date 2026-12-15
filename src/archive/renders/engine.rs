@@ -20,7 +20,7 @@ const MIB: u64 = 1024 * 1024;
 pub(crate) struct Engine {
     pub(super) cinebase: PathBuf,
     pub(super) cache: PathBuf,
-    pub(super) tools: PathBuf,
+    pub(in crate::archive) tools: PathBuf,
 }
 
 impl Engine {
@@ -208,7 +208,33 @@ impl Engine {
             .arg(&out)
             .arg("--hd");
         self.run(&dir, command)?;
-        let video = out.join("vertical.mp4");
+        let mut video = out.join("vertical.mp4");
+        if !matches!(spec.kind, Kind::Still | Kind::Carousel) {
+            // Make the platform-compatible MP4 before hashing and human review.
+            let dest = dir.join("delivery.mp4");
+            let mut cmd = Command::new(self.tools.join("ffmpeg"));
+            cmd.arg("-i")
+                .arg(&video)
+                .args([
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "0:a:0?",
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "128k",
+                    "-movflags",
+                    "+faststart",
+                    "-use_editlist",
+                    "0",
+                ])
+                .arg(&dest);
+            self.run(&dir, cmd)?;
+            video = dest;
+        }
         let mp4 = bounded(&video, 96 * MIB)?;
         ensure!(mp4.get(4..8) == Some(b"ftyp"), "invalid preview");
         let mut files = Files::new();

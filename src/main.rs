@@ -46,6 +46,7 @@ enum Error {
     Render,
     Copy,
     Decision,
+    Publication,
     Provider,
     Stale,
 }
@@ -76,6 +77,10 @@ impl IntoResponse for Error {
             Self::Plan => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź tydzień, ustawienia planu i dostępność materiałów.",
+            ),
+            Self::Publication => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź akceptację, termin, format i kolejkę. Przy braku dostępu pobierz pliki ręcznie.",
             ),
             Self::Decision => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -347,6 +352,7 @@ async fn main() -> Result<()> {
         .await?
         .batch_execute(include_str!("schema.sql"))
         .await?;
+    let archive = archive::Config::load()?;
     let routes = Router::new()
         .route("/api/report", get(dashboard))
         .route("/api/audit", get(audit::weekly))
@@ -354,7 +360,7 @@ async fn main() -> Result<()> {
         .route("/api/import", post(import))
         .merge(sync::routes())
         .merge(archive::routes(
-            archive::Config::load()?,
+            archive.clone(),
             archive::renders::Engine::load()?,
         ))
         .route(
@@ -374,6 +380,9 @@ async fn main() -> Result<()> {
         .layer(middleware::from_fn(local))
         .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8790").await?;
+    if let Some(cfg) = archive {
+        tokio::spawn(archive::publishing::worker(app.clone(), Arc::new(cfg)));
+    }
     tokio::spawn(sync::worker(app));
     println!("Lightdesk http://127.0.0.1:8790");
     axum::serve(listener, routes).await?;

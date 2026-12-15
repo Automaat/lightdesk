@@ -26,6 +26,8 @@ pub const CALLBACK: &str = "/api/instagram/callback";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
+    #[serde(default)]
+    allow_publish: bool,
     client_id: String,
     client_secret: String,
     redirect_uri: String,
@@ -122,6 +124,14 @@ impl OAuth {
         })
     }
 
+    fn scopes(&self) -> String {
+        if self.settings.allow_publish {
+            format!("{SCOPES},instagram_business_content_publish")
+        } else {
+            SCOPES.into()
+        }
+    }
+
     pub async fn start(&self) -> Result<String, Error> {
         let state = random::<32>()?
             .iter()
@@ -132,7 +142,7 @@ impl OAuth {
             &[
                 ("client_id", &*self.settings.client_id),
                 ("response_type", "code"),
-                ("scope", SCOPES),
+                ("scope", self.scopes().as_str()),
                 ("redirect_uri", &self.settings.redirect_uri),
                 ("state", &state),
             ],
@@ -173,7 +183,8 @@ impl OAuth {
         .await?;
         let short = v.pointer("/data/0").unwrap_or(&v);
         if let Some(perms) = short["permissions"].as_str()
-            && !SCOPES
+            && !self
+                .scopes()
                 .split(',')
                 .all(|scope| perms.split(',').any(|p| p.trim() == scope))
         {
@@ -258,6 +269,7 @@ impl OAuth {
     pub fn stub(host: &str) -> Self {
         let mut auth = Self::new(
             Settings {
+                allow_publish: false,
                 client_id: "4242".into(),
                 client_secret: "synthetic-secret".into(),
                 redirect_uri: format!("https://example.invalid{CALLBACK}"),
