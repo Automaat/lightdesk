@@ -87,3 +87,11 @@ CREATE TABLE IF NOT EXISTS archive_links (
   PRIMARY KEY(library,asset,revision,kind,target),
   FOREIGN KEY(library,asset) REFERENCES archive_assets ON DELETE CASCADE
 );
+
+ALTER TABLE archive_assets
+  ADD COLUMN IF NOT EXISTS disposition text NOT NULL DEFAULT 'normal'
+    CHECK (disposition IN ('normal','pinned','hidden')),
+  ADD COLUMN IF NOT EXISTS topic text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS place text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS occasion text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS curation_version integer NOT NULL DEFAULT 0;

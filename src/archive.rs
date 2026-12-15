@@ -1,3 +1,4 @@
+mod curation;
 mod source;
 use crate::{App, Error};
 use axum::{
@@ -5,14 +6,11 @@ use axum::{
     extract::{Path, State},
     routing::{get, post},
 };
-use chrono::{DateTime, Utc};
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 pub use source::Config;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::sync::Arc;
 
 type Scope = Extension<Option<Arc<Config>>>;
 type Reply = Result<Json<Value>, Error>;
@@ -20,6 +18,8 @@ type Reply = Result<Json<Value>, Error>;
 pub fn routes(config: Option<Config>) -> Router<App> {
     Router::new()
         .route("/api/archive", get(trips))
+        .route("/api/shortlist", get(curation::shortlist))
+        .route("/api/archive/{trip}/curate", post(curation::curate))
         .route("/api/archive/{trip}", get(list))
         .route("/api/archive/{trip}/sync", post(refresh))
         .route("/api/archive/{trip}/review", post(review))
@@ -121,96 +121,8 @@ async fn sync(app: &App, cfg: Arc<Config>, trip: i64) -> Result<(), Error> {
 }
 
 async fn list(State(app): State<App>, scope: Scope, Path(trip): Path<i64>) -> Reply {
-    let cfg = authorized(scope, trip)?;
-    let mut db = app.connect().await?;
-    let tx = db
-        .build_transaction()
-        .read_only(true)
-        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
-        .start()
-        .await?;
-    let args: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&cfg.library, &trip];
-    let status = tx
-        .query_opt(
-            "SELECT refreshed,offline FROM archive_sync WHERE library=$1 AND trip=$2",
-            args,
-        )
-        .await?;
-    let refreshed = status
-        .as_ref()
-        .and_then(|r| r.get::<_, Option<DateTime<Utc>>>(0));
-    let offline = status.is_some_and(|r| r.get::<_, bool>(1));
-    let mut links = BTreeMap::<i64, Vec<Value>>::new();
-    let mut used = BTreeMap::<i64, BTreeSet<String>>::new();
-    let mut by_revision = BTreeMap::<String, BTreeSet<String>>::new();
-    let allowed: Vec<_> = cfg.trips.iter().copied().collect();
-    let rows = tx
-        .query(
-            "SELECT l.asset,l.revision,l.kind,l.target,l.state,a.trip FROM archive_links l
-         JOIN archive_assets a USING(library,asset)
-         WHERE a.library=$1 AND (a.trip=$2 OR
-            (a.trip=ANY($3) AND l.kind='publication' AND l.state='confirmed'))
-         ORDER BY l.asset,l.kind,l.target,l.revision",
-            &[&cfg.library, &trip, &allowed],
-        )
-        .await?;
-    for row in rows {
-        let id: i64 = row.get(0);
-        let revision: String = row.get(1);
-        let kind: String = row.get(2);
-        let target: String = row.get(3);
-        let state: String = row.get(4);
-        if state == "confirmed" && kind == "publication" {
-            if row.get::<_, i64>(5) == trip {
-                used.entry(id).or_default().insert(target.clone());
-            }
-            by_revision
-                .entry(revision.clone())
-                .or_default()
-                .insert(target.clone());
-        }
-        if row.get::<_, i64>(5) != trip {
-            continue;
-        }
-        links
-            .entry(id)
-            .or_default()
-            .push(json!({"revision":revision,"kind":kind,"target":target,"state":state}));
-    }
-    let sql="SELECT asset,revision,kind,captured,duration_ms,event_id,labels,edits,present,rights,changed
-        FROM archive_assets WHERE library=$1 AND trip=$2 ORDER BY present DESC,kind,asset";
-    let rows = tx.query(sql, args).await?;
-    let mut assets = Vec::new();
-    for row in rows {
-        let id: i64 = row.get(0);
-        let revision: String = row.get(1);
-        let mut publications = used.remove(&id).unwrap_or_default();
-        let kind: String = row.get(2);
-        if kind == "lightroom"
-            && let Some(same) = by_revision.get(&revision)
-        {
-            publications.extend(same.iter().cloned());
-        }
-        let present: bool = row.get(8);
-        let rights: String = row.get(9);
-        let history = links.remove(&id).unwrap_or_default();
-        let pending = history
-            .iter()
-            .any(|l| l["state"] == "suggested" && l["kind"] == "publication");
-        assets.push(json!({
-            "asset":id.to_string(),"revision":revision,"kind":kind,
-            "captured_ms":row.get::<_,Option<i64>>(3),"duration_ms":row.get::<_,i64>(4),
-            "event":row.get::<_,Option<i64>>(5).map(|v|v.to_string()),
-            "labels":row.get::<_,Vec<String>>(6),"edits":row.get::<_,Vec<String>>(7),
-            "present":present,"rights":rights,"changed":row.get::<_,bool>(10),
-            "eligible":present && !offline && rights=="allowed" && !pending,
-            "uses":publications.len(),"unpublished":publications.is_empty() && !pending,
-            "repeat":publications.len()>1,"publications":publications,"links":history
-        }));
-    }
-    Ok(Json(
-        json!({"trip":trip.to_string(),"refreshed":refreshed,"offline":offline,"assets":assets}),
-    ))
+    let options = curation::Options::library(trip);
+    curation::shortlist(State(app), scope, axum::extract::Query(options)).await
 }
 
 async fn preview(

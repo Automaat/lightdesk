@@ -13,6 +13,20 @@
     state: "suggested" | "confirmed" | "rejected";
   };
   type Asset = {
+    trip: string;
+    offline: boolean;
+    event: string | null;
+    topic: string;
+    place: string;
+    occasion: string;
+    disposition: string;
+    curation_version: number;
+    ready: boolean;
+    cooling: boolean;
+    cooldown_until: string | null;
+    last_published: string | null;
+    score: number;
+    reasons: string[];
     asset: string;
     revision: string;
     kind: string;
@@ -30,7 +44,7 @@
     publications: string[];
   };
   type Index = {
-    trip: string;
+    cached: number;
     refreshed: string | null;
     offline: boolean;
     assets: Asset[];
@@ -41,6 +55,17 @@
     data = $state<Index>(),
     busy = $state(true),
     error = $state("");
+  let purpose = $state("library"),
+    month = $state(new Date().getUTCMonth() + 1),
+    days = $state(90),
+    query = $state("");
+  let ranked = $derived(purpose !== "library");
+  const purposes = {
+    library: "Cała lista",
+    series: "Seria",
+    season: "Sezon",
+    print: "Do druku",
+  };
   let filter = $state("all"),
     kind = $state("all"),
     focus = $state(""),
@@ -61,6 +86,10 @@
   };
   const filters = {
     all: "Wszystkie",
+    ready: "Gotowe do użycia",
+    pinned: "Przypięte",
+    hidden: "Ukryte",
+    cooling: "W trakcie przerwy",
     unused: "Bez znanej publikacji",
     used: "Publikowane",
     repeat: "Powtórki",
@@ -69,13 +98,23 @@
     blocked: "Prawa niepotwierdzone",
     missing: "Niedostępne",
   };
-  const url = (suffix = "") => "/api/archive/" + trip + suffix;
-  const preview = (a: Asset) => url("/preview/" + a.asset + "/" + a.revision);
+  const preview = (a: Asset) =>
+    "/api/archive/" + a.trip + "/preview/" + a.asset + "/" + a.revision;
+  function indexUrl() {
+    const params = new URLSearchParams({
+      mode: purpose,
+      month: String(month),
+      days: String(days),
+    });
+    if (trip !== "all") params.set("trip", trip);
+    return "/api/shortlist?" + params;
+  }
   const display = (s: number | string) =>
     new Date(s).toLocaleDateString("pl-PL");
   let all = $derived(data?.assets ?? []);
   let active = $derived(all.find((a) => a.asset === focus));
-  let available = $derived(!!active?.present && !data?.offline && !busy);
+  let available = $derived(!!active?.present && !active?.offline && !busy);
+  let needle = $derived(query.trim().toLowerCase());
   let selected = $derived(
     all.filter((a) => {
       if (
@@ -83,7 +122,27 @@
         (kind === "video" && a.kind !== "video")
       )
         return false;
+      if (
+        needle &&
+        ![
+          a.topic,
+          a.place,
+          a.occasion,
+          a.event,
+          ...a.labels,
+          ...a.publications,
+        ].some((v) => v?.toLowerCase().includes(needle))
+      )
+        return false;
       switch (filter) {
+        case "ready":
+          return a.ready;
+        case "pinned":
+          return a.disposition === "pinned";
+        case "hidden":
+          return a.disposition === "hidden";
+        case "cooling":
+          return a.cooling;
         case "unused":
           return a.unpublished && a.present;
         case "used":
@@ -104,11 +163,13 @@
     }),
   );
   const match = (a: Asset, p: Post) =>
-    a.labels.some((label) =>
-      p.title
-        .toLowerCase()
-        .split(/[^\p{L}]+/u)
-        .includes(label.toLowerCase()),
+    [...a.labels, a.topic, a.place, a.occasion].some(
+      (label) =>
+        label &&
+        p.title
+          .toLowerCase()
+          .split(/[^\p{L}]+/u)
+          .includes(label.toLowerCase()),
     );
   let candidates = $derived.by(() => {
     const a = active;
@@ -141,26 +202,39 @@
       throw Error((await res.text()) || "Nie udało się odczytać danych.");
     return res.json();
   }
+  function switchPurpose(value: string) {
+    purpose = value;
+    filter = kind = "all";
+    count = 36;
+    void load(trip);
+  }
   async function load(id: string, action = "", body = "") {
+    if (busy && data) return;
     busy = true;
     error = "";
     if (id !== trip) {
       trip = id;
+      query = "";
       data = undefined;
       filter = kind = "all";
       count = 36;
     }
     try {
-      if (action) await fetchJSON(url("/" + action), body);
-      data = await fetchJSON(url());
+      if (action) {
+        const owner =
+          action === "review" || action === "curate" ? active?.trip : trip;
+        try {
+          await fetchJSON("/api/archive/" + owner + "/" + action, body);
+        } catch (e) {
+          error = e instanceof Error ? e.message : "Błąd zapisu.";
+        }
+      }
+      data = await fetchJSON(indexUrl());
+      if (focus && !active) dialog.close();
     } catch (e) {
       error = e instanceof Error ? e.message : "Błąd połączenia.";
-      if (action)
-        try {
-          data = await fetchJSON(url());
-        } catch {
-          data = undefined;
-        }
+      data = undefined;
+      if (focus) dialog.close();
     } finally {
       busy = false;
     }
@@ -235,6 +309,19 @@
       }),
     );
   }
+  async function curate(a: Asset, form: HTMLFormElement) {
+    await load(
+      trip,
+      "curate",
+      JSON.stringify({
+        asset: a.asset,
+        revision: a.revision,
+        version: a.curation_version,
+        ...Object.fromEntries(new FormData(form)),
+      }),
+    );
+    if (!error) dialog.close();
+  }
   function forget() {
     if (
       confirm(
@@ -268,43 +355,110 @@
         disabled={busy}
         value={trip}
         onchange={(e) => load(e.currentTarget.value)}
-        >{#each trips as id}<option value={id}>Wyjazd #{id}</option
+        >{#if trips.length > 1}<option value="all">Wszystkie wyjazdy</option
+          >{/if}{#each trips as id}<option value={id}>Wyjazd #{id}</option
           >{/each}</select
       >
-      <button class="primary" disabled={busy} onclick={() => load(trip, "sync")}
-        >{busy
-          ? "Pobieram…"
-          : data?.refreshed
-            ? "Odśwież z Cinebase"
-            : "Pobierz miniatury"}</button
-      >
+      {#if trip !== "all"}<button
+          class="primary"
+          disabled={busy}
+          onclick={() => load(trip, "sync")}
+          >{busy
+            ? "Pobieram…"
+            : data?.refreshed
+              ? "Odśwież z Cinebase"
+              : "Pobierz miniatury"}</button
+        >{:else}<span
+          >Wczytane wyjazdy · {data?.cached ?? 0} z {trips.length}</span
+        >{/if}
     </div>
     {#if data?.offline}<p class="banner">
-        Katalog jest niedostępny. Pokazujemy ostatnio zapisane dane. Sprawdź
-        połączenie przed podjęciem decyzji.
+        Co najmniej jeden wyjazd jest niedostępny. Jego zapisana kopia pozostaje
+        w archiwum, poza propozycjami.
       </p>{/if}
     {#if data?.refreshed}
+      <div class="options" role="group" aria-label="Wybór materiałów">
+        {#each Object.entries(purposes) as [id, name]}
+          <button
+            aria-pressed={id === purpose}
+            class:primary={id === purpose}
+            disabled={busy}
+            onclick={() => switchPurpose(id)}>{name}</button
+          >
+        {/each}
+      </div>
+      {#if ranked}
+        <p class="foot">
+          Najpierw materiały z potwierdzonymi prawami, potem propozycje do
+          sprawdzenia. Pomijamy ukryte, zablokowane, niedostępne, oczekujące na
+          weryfikację postu i objęte przerwą.
+        </p>
+        {#if purpose === "print"}<p class="banner">
+            Wstępny wybór zdjęć. Przed drukiem sprawdź rozdzielczość oryginału i
+            prawa do sprzedaży.
+          </p>{/if}
+      {/if}
       <p class="foot">
-        Ostatni odczyt {new Date(data.refreshed).toLocaleString("pl-PL")} · Zdjęcia
+        {trip === "all" ? "Najstarszy odczyt" : "Ostatni odczyt"}
+        {new Date(data.refreshed).toLocaleString("pl-PL")} · Zdjęcia
         {all.filter((a) => a.kind !== "video" && a.present).length} · Filmy {all.filter(
           (a) => a.kind === "video" && a.present,
         ).length}
       </p>
       <div class="options">
+        <input
+          type="search"
+          aria-label="Szukaj w archiwum"
+          placeholder="Temat, miejsce, wydarzenie, ID postu"
+          bind:value={query}
+          oninput={() => (count = 36)}
+        />
+        {#if purpose === "season"}
+          <select
+            aria-label="Miesiąc docelowy"
+            disabled={busy}
+            value={month}
+            onchange={(e) => {
+              month = Number(e.currentTarget.value);
+              void load(trip);
+            }}
+          >
+            {#each Array.from({ length: 12 }, (_, i) => i + 1) as m}
+              <option value={m}
+                >{new Date(2024, m - 1, 1).toLocaleString("pl-PL", {
+                  month: "long",
+                })}</option
+              >
+            {/each}
+          </select>
+        {/if}
         <select
-          aria-label="Rodzaj materiału"
-          bind:value={kind}
-          onchange={() => (count = 36)}
-          ><option value="all">Zdjęcia i filmy</option><option value="photo"
-            >Zdjęcia</option
-          ><option value="video">Filmy</option></select
+          aria-label="Przerwa od publikacji"
+          disabled={busy}
+          value={days}
+          onchange={(e) => {
+            days = Number(e.currentTarget.value);
+            void load(trip);
+          }}
         >
+          {#each [0, 30, 90, 180, 365] as n}<option value={n}
+              >{n === 0 ? "Bez przerwy" : "Przerwa · " + n + " dni"}</option
+            >{/each}
+        </select>
+        {#if purpose !== "print"}<select
+            aria-label="Rodzaj materiału"
+            bind:value={kind}
+            onchange={() => (count = 36)}
+            ><option value="all">Zdjęcia i filmy</option><option value="photo"
+              >Zdjęcia</option
+            ><option value="video">Filmy</option></select
+          >{/if}
         <select
           aria-label="Historia i prawa"
           bind:value={filter}
           onchange={() => (count = 36)}
-          >{#each Object.entries(filters) as [id, name]}<option value={id}
-              >{name}</option
+          >{#each Object.entries(filters).filter(([key]) => !ranked || !["cooling", "hidden", "pending", "missing"].includes(key)) as [id, name]}<option
+              value={id}>{name}</option
             >{/each}</select
         >
         <span>{selected.length} z {all.length}</span>
@@ -312,7 +466,7 @@
       {#if !selected.length}<p>Brak materiałów w tym widoku.</p>{/if}
       <div class="gallery">
         {#each selected.slice(0, count) as a (a.asset)}
-          <button class="tile" onclick={() => openAsset(a)}>
+          <button class="tile" disabled={busy} onclick={() => openAsset(a)}>
             {#if a.present}<img
                 src={preview(a)}
                 alt=""
@@ -330,6 +484,18 @@
                   ? "Bez znanej publikacji"
                   : "Do potwierdzenia"}</span
             >
+            {#if trip === "all"}<span>Wyjazd #{a.trip}</span>{/if}
+            {#if a.disposition !== "normal"}<span
+                >{a.disposition === "pinned" ? "Przypięte" : "Ukryte"}</span
+              >{/if}
+            {#if a.cooling}<span
+                >Przerwa {a.cooldown_until
+                  ? "do " + display(a.cooldown_until)
+                  : "· sprawdź datę"}</span
+              >{/if}
+            {#if ranked}<span class="score"
+                >{a.score} pkt · {a.ready ? "Gotowe" : "Do sprawdzenia"}</span
+              >{/if}
             <span class:allowed={a.rights === "allowed"}
               >{labels[a.rights]}</span
             >
@@ -344,9 +510,11 @@
         powiązania nie wyklucza wcześniejszej publikacji. Prawa wymagają Twojej
         decyzji.
       </p>
-      <button class="forget" disabled={busy} onclick={forget}
-        >Usuń lokalną kopię wyjazdu</button
-      >
+      {#if trip !== "all"}<button
+          class="forget"
+          disabled={busy}
+          onclick={forget}>Usuń lokalną kopię wyjazdu</button
+        >{/if}
     {:else if !busy}<p>
         Pobierz indeks JPEG-ów i filmów wraz z miniaturami. Oryginały pozostaną
         w archiwum.
@@ -358,12 +526,11 @@
   bind:this={dialog}
   onclose={() => {
     focus = "";
-    error = "";
   }}
   aria-label="Dane materiału"
 >
   <div class="bar">
-    <small>Cinebase · Wyjazd #{trip}</small><button
+    <small>Cinebase · Wyjazd #{active?.trip}</small><button
       onclick={() => dialog.close()}>Zamknij</button
     >
   </div>
@@ -383,9 +550,55 @@
         </p>
         <small>Wersja {a.revision.slice(0, 10)}</small>
         {#if a.edits.length}<p>Projekty i wersje · {a.edits.join(", ")}</p>{/if}
+        {#if a.event}<p>Wydarzenie #{a.event}</p>{/if}
         {#if a.labels.length}<p>{a.labels.join(" · ")}</p>{/if}
       </div>
     </div>
+    {#if ranked}
+      <h3>Skąd {a.score} pkt?</h3>
+      {#each a.reasons as reason}<div>{reason}</div>{/each}
+    {/if}
+    {#if a.last_published}<p>
+        Ostatnia publikacja · {display(a.last_published)}{a.cooling &&
+        a.cooldown_until
+          ? " · przerwa do " +
+            new Date(a.cooldown_until).toLocaleString("pl-PL")
+          : ""}
+      </p>{/if}
+    {#key a.asset + ":" + a.curation_version + ":" + a.revision}
+      <form
+        class="tags"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void curate(a, e.currentTarget);
+        }}
+      >
+        <label
+          >W propozycjach<select name="disposition" value={a.disposition}>
+            <option value="normal">Standardowo</option><option value="pinned"
+              >Przypnij</option
+            ><option value="hidden">Ukryj</option>
+          </select></label
+        >
+        <label>Temat<input name="topic" maxlength="60" value={a.topic} /></label
+        >
+        <label
+          >Miejsce<input name="place" maxlength="60" value={a.place} /></label
+        >
+        <label
+          >Wydarzenie<input
+            name="occasion"
+            maxlength="60"
+            value={a.occasion}
+          /></label
+        >
+        <small
+          >Własne opisy tylko w Lightdesk. Wpisz co najmniej jedną literę.
+          Możesz dodać cyfry, spacje, apostrofy i łączniki.</small
+        >
+        <button disabled={busy} type="submit">Zapisz wybór</button>
+      </form>
+    {/key}
     {#if a.changed}<p class="banner">
         Wykryto nową wersję. Sprawdź prawa i historię.
       </p>{/if}
@@ -482,6 +695,22 @@
 </dialog>
 
 <style>
+  .tags {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+    gap: 10px;
+    margin: 18px 0;
+  }
+  .tags label {
+    min-width: 0;
+  }
+  input[type="search"] {
+    flex: 1 1 270px;
+  }
+  .tile .score {
+    color: var(--green);
+    font-weight: 600;
+  }
   .options {
     display: flex;
     align-items: center;
