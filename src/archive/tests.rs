@@ -1,5 +1,7 @@
 use super::*;
+use chrono::Utc;
 use cinebase_catalog::{Catalog, Export, Metadata, Moment, Trip, inventory};
+use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 
 fn moment() -> Moment {
@@ -138,6 +140,85 @@ async fn items(app: &App, cfg: &Arc<Config>) -> Value {
     response
 }
 
+async fn selection(app: &App, cfg: &Arc<Config>, options: Value) -> Value {
+    curation::shortlist(
+        State(app.clone()),
+        Extension(Some(cfg.clone())),
+        axum::extract::Query(serde_json::from_value(options).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0["assets"]
+        .take()
+}
+
+async fn check_curation(app: &App, cfg: &Arc<Config>) {
+    let save = |trip, version, disposition: &str, topic: &str| {
+        let edit = serde_json::from_value(json!({
+            "asset":"1","revision":"a".repeat(64),"version":version,"disposition":disposition,
+            "topic":topic,"place":"Łódź","occasion":"Regaty"
+        }))
+        .unwrap();
+        curation::curate(
+            State(app.clone()),
+            Extension(Some(cfg.clone())),
+            Path(trip),
+            Json(edit),
+        )
+    };
+    assert!(matches!(
+        save(2, 0, "normal", "Test").await,
+        Err(Error::Archive)
+    ));
+    assert!(matches!(
+        save(1, 0, "normal", "/private/photo.jpg").await,
+        Err(Error::Archive)
+    ));
+    assert!(matches!(
+        save(1, 0, "invalid", "Test").await,
+        Err(Error::Archive)
+    ));
+    let _ = save(1, 0, "hidden", "Żagle").await.unwrap();
+    assert!(matches!(
+        save(1, 0, "pinned", "Test").await,
+        Err(Error::Stale)
+    ));
+    assert_eq!(
+        selection(app, cfg, json!({"mode":"print"}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let _ = save(1, 1, "pinned", "Żagle").await.unwrap();
+    sync(app, cfg.clone(), 1).await.unwrap();
+    for q in ["żag", "ŁÓDŹ", "regaty"] {
+        let rows = selection(app, cfg, json!({"q":q,"history":"unused","mode":"series"})).await;
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["disposition"], "pinned");
+        assert_eq!(rows[0]["curation_version"], 2);
+        assert_eq!(rows[0]["ready"], false);
+    }
+    assert_eq!(selection(app, cfg, json!({"ready":true})).await, json!([]));
+    let _ = save(1, 2, "normal", "Żagle").await.unwrap();
+    let season = selection(app, cfg, json!({"mode":"season","month":11})).await;
+    assert_eq!(season[0]["asset"], "5");
+    assert_eq!(season[0]["score"], 65);
+    let _ = change(app, cfg, "rights", "", "blocked", "unknown")
+        .await
+        .unwrap();
+    let _ = save(1, 3, "pinned", "Żagle").await.unwrap();
+    assert_eq!(
+        selection(app, cfg, json!({"mode":"series","q":"żagle"})).await,
+        json!([])
+    );
+    let _ = change(app, cfg, "rights", "", "unknown", "blocked")
+        .await
+        .unwrap();
+    let _ = save(1, 4, "normal", "Żagle").await.unwrap();
+}
+
 #[tokio::test]
 async fn database_snapshots_archive() {
     if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
@@ -173,6 +254,7 @@ async fn database_snapshots_archive() {
         sync(&app, cfg.clone(), 2).await,
         Err(Error::Archive)
     ));
+    check_curation(&app, &cfg).await;
     let first = items(&app, &cfg).await;
     assert_eq!(first["assets"][0]["unpublished"], true);
     assert_eq!(first["assets"][0]["eligible"], false);
@@ -199,6 +281,10 @@ async fn database_snapshots_archive() {
             .await
             .unwrap();
         assert_eq!(items(&app, &cfg).await["assets"][0]["eligible"], false);
+        assert_eq!(
+            selection(&app, &cfg, json!({"mode":"print","q":"żagle"})).await,
+            json!([])
+        );
         let _ = change(&app, &cfg, "confirm", "publication", id, "suggested")
             .await
             .unwrap();
@@ -234,6 +320,57 @@ async fn database_snapshots_archive() {
         library: cfg.library.clone(),
         trips: BTreeSet::from([1, 2]),
     });
+    client
+        .execute(
+            "UPDATE archive_sync SET offline=false,refreshed=now() WHERE trip=2",
+            &[],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "UPDATE snapshots SET published_at=now()-CASE media_id
+              WHEN '109' THEN interval '10 days' ELSE interval '120 days' END",
+            &[],
+        )
+        .await
+        .unwrap();
+    let cooling = selection(&app, &both, json!({"history":"cooling","days":90})).await;
+    assert_eq!(cooling.as_array().unwrap().len(), 2);
+    assert_eq!(cooling[0]["last_published"], cooling[1]["last_published"]);
+    assert_eq!(cooling[0]["ready"], false);
+    assert_eq!(
+        selection(&app, &both, json!({"mode":"print"})).await,
+        json!([])
+    );
+    let prints = selection(
+        &app,
+        &both,
+        json!({"mode":"print","days":0,"history":"repeat"}),
+    )
+    .await;
+    assert_eq!(prints.as_array().unwrap().len(), 2);
+    assert_eq!(prints[0]["ready"], true);
+    assert_eq!(prints[0]["score"], 52);
+    assert_eq!(prints[1]["ready"], false);
+    let _ = change(&app, &cfg, "reject", "publication", "109", "confirmed")
+        .await
+        .unwrap();
+    let corrected = selection(
+        &app,
+        &both,
+        json!({"mode":"print","days":90,"history":"used"}),
+    )
+    .await;
+    assert_eq!(corrected[0]["ready"], true);
+    assert_eq!(corrected[1]["uses"], 1);
+    assert_ne!(corrected[1]["last_published"], cooling[1]["last_published"]);
+    let _ = change(&app, &cfg, "suggest", "publication", "109", "rejected")
+        .await
+        .unwrap();
+    let _ = change(&app, &cfg, "confirm", "publication", "109", "suggested")
+        .await
+        .unwrap();
     let view = list(State(app.clone()), Extension(Some(both)), Path(2))
         .await
         .unwrap()
@@ -257,6 +394,10 @@ async fn database_snapshots_archive() {
     ));
     let cached = items(&app, &cfg).await;
     assert_eq!(cached["offline"], true);
+    assert_eq!(
+        selection(&app, &cfg, json!({"mode":"season"})).await,
+        json!([])
+    );
     assert_eq!(cached["assets"][0]["eligible"], false);
     assert_eq!(cached["assets"][0]["present"], true);
     std::fs::rename(moved, &cfg.catalog).unwrap();
