@@ -1,3 +1,4 @@
+mod audit;
 mod data;
 mod meta;
 mod oauth;
@@ -36,6 +37,7 @@ enum Error {
     Temporary,
     History,
     Confirm,
+    Week,
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
@@ -57,6 +59,10 @@ impl IntoResponse for Error {
                 "Meta chwilowo nie odpowiada. Spróbuj później.",
             ),
             Self::History => (StatusCode::CONFLICT, "Brak kolejnej strony historii."),
+            Self::Week => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Wybierz poniedziałek zakończonego tygodnia z pełnym oknem pomiaru.",
+            ),
             Self::Confirm => (StatusCode::BAD_REQUEST, "Potwierdź usunięcie danych."),
             Self::Invalid => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -141,10 +147,20 @@ impl App {
     }
     async fn insert(tx: &tokio_postgres::Transaction<'_>, rows: &[Post]) -> Result<(), Error> {
         let insert = tx.prepare(
-            "INSERT INTO snapshots(media_id,observed_at,published_at,format,title,reach,saves,shares)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(media_id,observed_at) DO UPDATE SET
+            "INSERT INTO snapshots(media_id,observed_at,published_at,format,title,reach,saves,shares,
+             follows,watch_ms,duration_s,caption_chars,boosted,audience,language,subject,hook)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT(media_id,observed_at) DO UPDATE SET
          published_at=excluded.published_at,format=excluded.format,title=excluded.title,
-         reach=excluded.reach,saves=excluded.saves,shares=excluded.shares",
+         reach=excluded.reach,saves=excluded.saves,shares=excluded.shares,
+         follows=excluded.follows,
+         watch_ms=excluded.watch_ms,
+         duration_s=excluded.duration_s,
+         caption_chars=excluded.caption_chars,
+         boosted=excluded.boosted,
+         audience=excluded.audience,
+         language=excluded.language,
+         subject=excluded.subject,
+         hook=excluded.hook",
         ).await?;
         for p in rows {
             tx.execute(
@@ -158,6 +174,15 @@ impl App {
                     &p.reach,
                     &p.saves,
                     &p.shares,
+                    &p.follows,
+                    &p.watch_ms,
+                    &p.duration_s,
+                    &p.caption_chars,
+                    &p.boosted,
+                    &p.audience,
+                    &p.language,
+                    &p.subject,
+                    &p.hook,
                 ],
             )
             .await?;
@@ -166,6 +191,29 @@ impl App {
         Ok(())
     }
 }
+fn post_row(r: tokio_postgres::Row) -> Post {
+    Post {
+        account_id: r.get("account_id"),
+        media_id: r.get("media_id"),
+        format: r.get("format"),
+        title: r.get("title"),
+        published_at: r.get("published_at"),
+        observed_at: r.get("observed_at"),
+        reach: r.get("reach"),
+        saves: r.get("saves"),
+        shares: r.get("shares"),
+        follows: r.get("follows"),
+        watch_ms: r.get("watch_ms"),
+        duration_s: r.get("duration_s"),
+        caption_chars: r.get("caption_chars"),
+        boosted: r.get("boosted"),
+        audience: r.get("audience"),
+        language: r.get("language"),
+        subject: r.get("subject"),
+        hook: r.get("hook"),
+    }
+}
+
 async fn dashboard(State(app): State<App>) -> Result<Json<Report>, Error> {
     let db = app.connect().await?;
     let rows = db
@@ -176,20 +224,7 @@ async fn dashboard(State(app): State<App>) -> Result<Json<Report>, Error> {
             &[],
         )
         .await?;
-    let posts = rows
-        .into_iter()
-        .map(|r| Post {
-            account_id: r.get("account_id"),
-            media_id: r.get("media_id"),
-            format: r.get("format"),
-            title: r.get("title"),
-            published_at: r.get("published_at"),
-            observed_at: r.get("observed_at"),
-            reach: r.get("reach"),
-            saves: r.get("saves"),
-            shares: r.get("shares"),
-        })
-        .collect();
+    let posts = rows.into_iter().map(post_row).collect();
     Ok(Json(report(posts, app.ready().await?, false)))
 }
 async fn import(State(app): State<App>, body: String) -> Result<Json<Report>, Error> {
@@ -268,6 +303,7 @@ async fn main() -> Result<()> {
         .await?;
     let routes = Router::new()
         .route("/api/report", get(dashboard))
+        .route("/api/audit", get(audit::weekly))
         .route("/api/demo", get(demo))
         .route("/api/import", post(import))
         .merge(sync::routes())

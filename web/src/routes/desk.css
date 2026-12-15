@@ -338,3 +338,29 @@ summary {
 .connection .danger {
   color: #8b311d;
 }
+
+.tabs {
+  display: flex;
+  gap: 18px;
+  margin: 22px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  font-size: 14px;
+  padding: 12px 0;
+  border-radius: 0;
+  border: none;
+  border-bottom: 3px solid transparent;
+  color: var(--sub);
+}
+.tabs button[aria-pressed="true"] {
+  border-color: var(--green);
+  color: var(--green);
+}
+.idea button {
+  color: white;
+  border-color: #749285;
+}
+.idea button:hover {
+  background: #316854;
+}

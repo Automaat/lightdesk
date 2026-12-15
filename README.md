@@ -36,11 +36,29 @@ Download the [CSV template](examples/insights.csv) and replace every example row
 | `format` | `image`, `carousel`, `reel` or `video`. |
 | `title` | A short, single-line label, up to 240 characters. |
 | `reach`, `saves`, `shares` | Nonnegative counts. Leave unavailable fields blank in CSV or use null in JSON. |
+| `follows`, `watch_ms` | Optional follows attributed to the post and total watch time in milliseconds. |
+| `duration_s`, `caption_chars` | Optional positive whole video seconds and nonnegative caption character count. |
+| `boosted` | Optional `true` for promoted or `false` for organic. Empty means unknown. |
+| `audience`, `language`, `subject`, `hook` | Optional labels up to 80 characters each. Use consistent spelling across weeks. |
+
+Older templates still work. Optional fields belong to each observation. To annotate an existing observation, reimport its complete row including the original account ID, post ID, timestamp and metrics.
 
 - A batch contains at most 2,000 observations and 4 MiB. Validation precedes the transaction. Duplicate media/time pairs in one batch are rejected.
 - The first successful import binds the database to one account. Use the same ID for Meta sync. A repeat measurement replaces its row. Later observations preserve the original history.
 - The report uses the latest observation of each of the 2,000 most recent posts. Sums include available values. The format score is the median of 1,000 × (saves + shares) / reach per post. Posts missing any of these values or with zero reach are excluded from the score.
-- A comparison requires two formats with at least three measured posts each and different top medians. Treat it as a prompt for an experiment. Age, paid distribution and topic can explain differences. Compare similar posts after the same time interval.
+
+## Weekly audit
+
+Choose **Raport tygodniowy** and a day in the publication week. In the demo, select **Język** and **Zapisania** to see a comparison with enough observations. Expand a row to inspect the supporting posts and their individual rates. The JSON download includes all dimensions, cohorts, denominators, separate account trends and the underlying matched posts. Keep it outside the checkout.
+
+- Publication weeks run Monday through Sunday in UTC. The default is the latest full week for which even a late Sunday post has had 180 hours to mature. Compare it with the preceding 28 publication days. Older weeks remain selectable.
+- For each post use the closest measurement to 168 hours of age, within 12 hours either way. Ties favor the earlier measurement. Exclude posts outside the window and report their count. A first sync of old posts cannot reconstruct day-seven measurements.
+- Split organic, promoted and unknown distribution before comparing formats, audiences, languages, topics, caption sizes, openings, durations or six-hour UTC time slots. Labels describe the supplied observations. The audience label represents a target segment.
+- Report median saves, shares and follows per 1,000 reached accounts and median seconds watched per reached account. Each metric has its own sample count. Missing values and unusable reach are excluded. Zero events count. Below three measurements per period the comparison is exploratory. Timing, topic, audience and paid distribution can still explain differences.
+- Account figures compare the publication week with the previous week. Use the last known follower count within each week and the median daily reach by period end. Missing days stay missing. Account reach includes activity beyond the selected posts.
+- Agents can read `GET /api/audit` for the latest eligible week or specify a Monday with `?week=2025-11-24`. Add `sample=true` to use only synthetic data. Reports are generated on demand. No email or external delivery is enabled.
+
+Meta sync requests [feed follows and Reels total watch time](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights) where supported and counts caption characters before shortening the title. An unsupported metric can fall back to the basic request. Distribution, audience, language, topic, opening and duration require supplied labels or values. Do not infer organic reach from a missing promotion flag.
 
 ## Instagram Login
 

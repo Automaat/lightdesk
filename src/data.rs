@@ -15,6 +15,15 @@ pub struct Post {
     pub reach: Option<i64>,
     pub saves: Option<i64>,
     pub shares: Option<i64>,
+    pub follows: Option<i64>,
+    pub watch_ms: Option<i64>,
+    pub duration_s: Option<i64>,
+    pub caption_chars: Option<i64>,
+    pub boosted: Option<bool>,
+    pub audience: Option<String>,
+    pub language: Option<String>,
+    pub subject: Option<String>,
+    pub hook: Option<String>,
 }
 
 pub fn parse(input: &str) -> Result<Vec<Post>, Error> {
@@ -52,7 +61,17 @@ pub fn validate(rows: &[Post]) -> Result<(), Error> {
             || p.title.chars().count() > 240
             || p.title.chars().any(char::is_control)
             || !matches!(p.format.as_str(), "image" | "reel" | "carousel" | "video")
-            || [p.reach, p.saves, p.shares]
+            || p.duration_s.is_some_and(|s| !(1..=86400).contains(&s))
+            || p.caption_chars.is_some_and(|n| !(0..=100_000).contains(&n))
+            || [&p.language, &p.audience, &p.subject, &p.hook]
+                .into_iter()
+                .flatten()
+                .any(|label| {
+                    label.trim().is_empty()
+                        || label.chars().count() > 80
+                        || label.chars().any(char::is_control)
+                })
+            || [p.reach, p.saves, p.shares, p.follows, p.watch_ms]
                 .into_iter()
                 .flatten()
                 .any(|v| !(0..=1_000_000_000_000).contains(&v))
