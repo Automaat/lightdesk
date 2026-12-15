@@ -3,6 +3,7 @@ mod audit;
 mod data;
 mod experiments;
 mod inbox;
+mod legacy;
 mod meta;
 mod oauth;
 mod sync;
@@ -332,7 +333,7 @@ fn post_row(r: tokio_postgres::Row) -> Post {
     }
 }
 
-async fn dashboard(State(app): State<App>) -> Result<Json<Report>, Error> {
+async fn latest(app: &App) -> Result<Vec<Post>, Error> {
     let db = app.connect().await?;
     let rows = db
         .query(
@@ -342,7 +343,11 @@ async fn dashboard(State(app): State<App>) -> Result<Json<Report>, Error> {
             &[],
         )
         .await?;
-    let posts = rows.into_iter().map(post_row).collect();
+    Ok(rows.into_iter().map(post_row).collect())
+}
+
+async fn dashboard(State(app): State<App>) -> Result<Json<Report>, Error> {
+    let posts = latest(&app).await?;
     Ok(Json(report(posts, app.ready().await?, false)))
 }
 async fn import(State(app): State<App>, body: String) -> Result<Json<Report>, Error> {
@@ -408,6 +413,13 @@ fn database() -> Result<tokio_postgres::Config> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => {}
+        [arg] if arg == "mcp" => return archive::agent::serve(database()?).await,
+        [arg] if arg == "legacy-preview" => return legacy::run(),
+        _ => anyhow::bail!("usage: lightdesk [mcp | legacy-preview]"),
+    }
     let db = database()?;
     let app = App {
         db,

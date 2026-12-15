@@ -1,0 +1,13 @@
+{
+  "metrics": {
+    "total_posts": 4,
+    "total_likes": 36,
+    "total_comments": 5,
+    "engagement_rate": 0.1,
+    "top_performing_posts": [{"id":"999", "likes":15, "comments":3}]
+  },
+  "summary": "Example weekly report",
+  "insights": [],
+  "recommendations": ["Try a carousel"],
+  "raw_response": "discard this text"
+}

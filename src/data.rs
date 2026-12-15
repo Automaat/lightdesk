@@ -82,7 +82,7 @@ pub fn validate(rows: &[Post]) -> Result<(), Error> {
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct FormatStats {
     pub format: String,
     pub count: usize,

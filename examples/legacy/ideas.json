@@ -1,0 +1,15 @@
+{
+  "generated_at": "2025-01-03T08:30:00Z",
+  "ideas": [
+    {
+      "id": 1,
+      "title": "Harbour at sunrise",
+      "description": "Compare the wide shot and the detail.",
+      "content_type": "carousel",
+      "goal_alignment": "engagement",
+      "priority": "high",
+      "effort": "low"
+    }
+  ],
+  "context": { "style_profile": "available" }
+}
