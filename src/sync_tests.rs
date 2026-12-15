@@ -12,7 +12,9 @@ type Params = HashMap<String, String>;
 
 async fn short_token(Form(form): Form<Params>) -> Json<Value> {
     assert_eq!(form["client_secret"], "synthetic-secret");
-    let scopes = if form["code"] == "partial" {
+    let scopes = if form["code"] == "inbox" {
+        "instagram_business_basic,instagram_business_manage_insights,instagram_business_manage_comments,instagram_business_manage_messages"
+    } else if form["code"] == "partial" {
         "instagram_business_basic"
     } else {
         "instagram_business_basic,instagram_business_manage_insights"
@@ -144,6 +146,22 @@ async fn database_snapshots_oauth_and_scheduler() {
     for _ in 0..2 {
         db.batch_execute(include_str!("schema.sql")).await.unwrap()
     }
+    let inbox = App {
+        oauth: Some(Arc::new(
+            crate::oauth::OAuth::stub(&host).with_inbox(crate::inbox::fixture()),
+        )),
+        ..app.clone()
+    };
+    assert!(matches!(login(&inbox, "valid").await, Err(Error::Access)));
+    login(&inbox, "inbox").await.unwrap();
+    assert_eq!(
+        state(&db)
+            .await
+            .unwrap()
+            .get::<_, Option<String>>("inbox_binding"),
+        inbox.oauth.as_ref().unwrap().inbox_binding()
+    );
+    clear(&inbox, true).await.unwrap();
     let ctx = || State(app.clone());
     assert!(matches!(login(&app, "partial").await, Err(Error::Access)));
     assert!(!app.ready().await.unwrap());

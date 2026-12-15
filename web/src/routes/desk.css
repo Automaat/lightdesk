@@ -354,6 +354,13 @@ summary {
   border-bottom: 3px solid transparent;
   color: var(--sub);
 }
+.tabs .urgent {
+  background: #f4e7cd;
+  color: #753b0f;
+  border-radius: 12px;
+  padding: 3px 8px;
+  margin-left: 4px;
+}
 .tabs button[aria-pressed="true"] {
   border-color: var(--green);
   color: var(--green);

@@ -2,6 +2,7 @@ mod archive;
 mod audit;
 mod data;
 mod experiments;
+mod inbox;
 mod meta;
 mod oauth;
 mod sync;
@@ -48,6 +49,7 @@ enum Error {
     Copy,
     Journal,
     Experiment,
+    Inbox,
     TestChanged,
     Decision,
     Publication,
@@ -93,6 +95,10 @@ impl IntoResponse for Error {
             Self::Journal => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Nie udało się odczytać dziennika publikacji Cinebase. Sprawdź dane wyjazdu.",
+            ),
+            Self::Inbox => (
+                StatusCode::CONFLICT,
+                "Skrzynka się zmieniła. Odśwież widok i sprawdź wiadomości.",
             ),
             Self::Experiment => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -375,6 +381,7 @@ async fn main() -> Result<()> {
         .route("/api/demo", get(demo))
         .route("/api/import", post(import))
         .merge(experiments::routes())
+        .merge(inbox::routes())
         .merge(sync::routes())
         .merge(archive::routes(
             archive.clone(),
@@ -397,6 +404,7 @@ async fn main() -> Result<()> {
         .layer(middleware::from_fn(local))
         .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8790").await?;
+    inbox::start(&app).await?;
     if let Some(cfg) = archive {
         tokio::spawn(archive::publishing::worker(app.clone(), Arc::new(cfg)));
     }

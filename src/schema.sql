@@ -197,3 +197,31 @@ CREATE TABLE IF NOT EXISTS experiments (
     design text NOT NULL,
     cohorts text NOT NULL
 );
+
+ALTER TABLE instagram
+  ADD COLUMN IF NOT EXISTS inbox_binding text,
+  ADD COLUMN IF NOT EXISTS inbox_since timestamptz,
+  ADD COLUMN IF NOT EXISTS inbox_days integer NOT NULL DEFAULT 30;
+
+CREATE TABLE IF NOT EXISTS inbox_receipts (
+    event bytea PRIMARY KEY,
+    owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
+    received timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS inbox_items (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
+    event bytea UNIQUE NOT NULL,
+    thread text NOT NULL,
+    happened timestamptz NOT NULL,
+    channel text NOT NULL,
+    actor text NOT NULL,
+    media text,
+    body text NOT NULL,
+    category text NOT NULL,
+    deadline boolean NOT NULL,
+    done boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS inbox_thread ON inbox_items(thread,id DESC);
+CREATE INDEX IF NOT EXISTS inbox_age ON inbox_items(happened);
