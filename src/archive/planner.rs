@@ -509,6 +509,34 @@ async fn access(app: App, scope: Scope, week: NaiveDate, request: Option<Request
             .ok_or(Error::PlanChanged)?
             .get(0);
     }
+    let mut response = plan.present(week, &pool);
+    // Advice is separate from the approval fingerprint and never edits a saved plan.
+    let today = chrono::Utc::now().date_naive();
+    if plan.draft.is_some()
+        && response["approved"] != true
+        && week + chrono::Duration::days(6) >= today
+    {
+        let today = today.to_string();
+        let hints = crate::experiments::hints(&tx).await?;
+        if let Some(cards) = response["cards"].as_array_mut() {
+            for card in cards {
+                if card["date"]
+                    .as_str()
+                    .is_none_or(|date| date < today.as_str())
+                    || card["kind"].is_null()
+                {
+                    continue;
+                }
+                let video = card["kind"] == "video";
+                if let Some(hint) = hints
+                    .iter()
+                    .find(|h| video == matches!(h["format"].as_str(), Some("reel" | "video")))
+                {
+                    card["suggestion"] = hint.clone();
+                }
+            }
+        }
+    }
     tx.commit().await?;
-    Ok(Json(plan.present(week, &pool)))
+    Ok(Json(response))
 }

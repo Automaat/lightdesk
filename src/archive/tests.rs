@@ -836,3 +836,141 @@ async fn database_snapshots_planner() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn database_snapshots_experiments() {
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let (_dir, cfg) = setup();
+    let (app, db, schema) = db_fixture().await;
+    let cfg = Arc::new(cfg);
+    sync(&app, cfg.clone(), 1).await.unwrap();
+    let router = routes(Some((*cfg).clone()), None)
+        .merge(crate::experiments::routes())
+        .with_state(app.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/api", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("{base}/experiments");
+    let list = || async {
+        http.get(&url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let update = |v: Value| http.post(&url).header("X-Lightdesk", "1").json(&v).send();
+    let create = json!({"action":"create","design":{"factor":"exif","hypothesis":"Test exposure data","metric":"saves","format":"image","variants":["EXIF","No EXIF"]},"cohorts":{"groups":[["1","2","3"],["4","5","6"]]}});
+    let sample = http
+        .get(format!("{url}?sample=true"))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(sample["tests"][0]["arms"][0]["n"], 2);
+    assert!(sample["tests"][0]["repeat"].is_null());
+    assert_eq!(list().await["tests"], json!([]));
+    assert_eq!(update(create.clone()).await.unwrap().status(), 422);
+    let mut posts = Vec::new();
+    for id in 1..=6 {
+        let mut p = crate::data::parse(crate::EXAMPLE).unwrap().remove(2);
+        p.account_id = "42".into();
+        p.media_id = id.to_string();
+        p.reach = Some(1000);
+        p.saves = Some(if id < 4 { 20 } else { 3 });
+        posts.push(p.clone());
+        p.observed_at += chrono::Duration::hours(1);
+        p.saves = Some(100);
+        posts.push(p);
+    }
+    app.save(&posts).await.unwrap();
+    let mut invalid = create.clone();
+    invalid["cohorts"]["groups"][1][1] = json!("1");
+    assert_eq!(update(invalid).await.unwrap().status(), 422);
+    update(create.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let record = list().await["tests"][0].clone();
+    assert_eq!(record["repeat"], 0);
+    assert_eq!(record["arms"][0]["median"], 20.);
+    let week = format!("{base}/plan/2099-01-05");
+    let plan=http.post(&week).header("X-Lightdesk","1").json(&json!({"version":"","change":{"action":"generate","settings":{"count":1,"goals":["print"],"pillars":["Test"],"language":"pl"}}})).send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    assert_eq!(plan["cards"][0]["suggestion"]["variant"], "EXIF");
+    let assign = json!({"action":"assign","id":record["id"],"version":record["version"],"cohorts":{"groups":[["1","2"],["4"]]}});
+    update(assign.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(update(assign).await.unwrap().status(), 409);
+    let next = http
+        .get(&week)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(next["cards"][0]["suggestion"].is_null());
+    assert_eq!(plan["fingerprint"], next["fingerprint"]);
+    assert_eq!(plan["version"], next["version"]);
+    posts[1].boosted = Some(true);
+    app.save(&posts[1..2]).await.unwrap();
+    assert_eq!(
+        list().await["tests"][0]["arms"][0]["observations"][0]["reason"],
+        "paid"
+    );
+    assert_eq!(update(create).await.unwrap().status(), 422);
+    db.batch_execute("DELETE FROM profile").await.unwrap();
+    assert_eq!(list().await["tests"], json!([]));
+    task.abort();
+    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn scoped_journal_import_omits_urls_and_unpublished_metrics() {
+    let (_dir, cfg) = setup();
+    let db = rusqlite::Connection::open(&cfg.catalog).unwrap();
+    let scope = Extension(Some(Arc::new(cfg)));
+    let load = |trip| references::import(scope.clone(), Path(trip), "IMPORT".into());
+    assert_eq!(load(1).await.unwrap().0["available"], false);
+    assert!(load(2).await.is_err());
+    db.execute_batch("CREATE TABLE publication_journals(trip INTEGER PRIMARY KEY,revision INTEGER NOT NULL,document TEXT NOT NULL)").unwrap();
+    let now = Utc::now().date_naive();
+    let mut doc = json!({"references":{"2":{"title":"Hook","url":"https://example.invalid/private","asset":1,"opening":"photo","hook":"Wide","seconds":[2,5,4]}},
+        "calendar":{"1-3":{"reference":2,"title":"hidden","day":now,"published":true,"metrics":{"retention":75.5,"saves":0}},
+        "1-4":{"reference":2,"day":now-chrono::Duration::days(30),"published":true,"metrics":{"retention":40.0,"shares":3}},
+        "1-5":{"reference":2,"day":now,"published":false,"metrics":{"shares":88}}}});
+    db.execute(
+        "INSERT INTO publication_journals VALUES(1,5,?)",
+        [doc.to_string()],
+    )
+    .unwrap();
+    let view = load(1).await.unwrap().0;
+    assert!(!view.to_string().contains("private"));
+    assert!(!view.to_string().contains("hidden"));
+    assert!(view["references"][0]["asset"].is_null());
+    assert_eq!(view["references"][0]["results"]["posts"], 2);
+    assert_eq!(view["trends"][0]["current"]["saves"]["median"], 0.);
+    assert_eq!(view["trends"][0]["current"]["shares"]["n"], 0);
+    assert_eq!(view["trends"][0]["previous"]["retention"]["median"], 40.);
+    doc["calendar"]["1-3"]["metrics"]["retention"] = json!(101);
+    db.execute(
+        "UPDATE publication_journals SET document=?",
+        [doc.to_string()],
+    )
+    .unwrap();
+    assert!(load(1).await.is_err());
+}

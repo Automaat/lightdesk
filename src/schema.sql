@@ -187,3 +187,13 @@ CREATE INDEX IF NOT EXISTS publication_due ON publication_jobs(library,next_run)
     WHERE phase IN ('queued','processing','sending');
 CREATE UNIQUE INDEX IF NOT EXISTS publication_slot ON publication_jobs(library,monday,day)
     WHERE live AND phase IN ('queued','processing','sending','published','uncertain');
+
+CREATE TABLE IF NOT EXISTS experiments (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
+    version bigint NOT NULL DEFAULT 1,
+    created timestamptz NOT NULL DEFAULT now(),
+    updated timestamptz NOT NULL DEFAULT now(),
+    design text NOT NULL,
+    cohorts text NOT NULL
+);

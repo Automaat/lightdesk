@@ -2,6 +2,7 @@ mod copy;
 mod curation;
 mod planner;
 pub(crate) mod publishing;
+mod references;
 pub(crate) mod renders;
 mod source;
 use crate::{App, Error};
@@ -30,6 +31,7 @@ pub fn routes(config: Option<Config>, renderer: Option<renders::Engine>) -> Rout
         .route("/api/archive/{trip}/curate", post(curation::curate))
         .route("/api/archive/{trip}", get(list))
         .route("/api/archive/{trip}/sync", post(refresh))
+        .route("/api/archive/{trip}/references", post(references::import))
         .route("/api/archive/{trip}/review", post(review))
         .route("/api/archive/{trip}/forget", post(forget))
         .route(
