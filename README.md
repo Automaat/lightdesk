@@ -330,6 +330,29 @@ Read `GET /api/portfolio?page=0` for totals, unknown results, campaigns, permitt
 - Use `{"action":"preview","events":[…]}` to validate and preview new events without writes. Use `import` with the same events and `consent: true` only after review. Responses include new, unchanged and unknown counts. A conflict returns 409.
 - `remove` requires `event_id` and `version`. Only empty campaigns can be removed with `retire` using `tag` and `version`. Only unused addresses can be removed with `unlink` using `key` and `url`. Removing a campaign prevents future matches to that link.
 
+## Interest lists
+
+Open **Portfolio → Listy zainteresowania → Zobacz przykład** to compare fictional workshop and preset campaigns. The example stays in the browser and cannot unlock another list.
+
+1. Create a dedicated portfolio campaign for one idea. Choose a workshop, sailing trip, commission, preset pack, photo book or affiliate promotion. Each list includes all enquiries attributed to that campaign, including earlier ones.
+2. Enter a target number of qualified enquiries and the total minutes you expect to spend fulfilling the offer at that target. Keep this estimate separate from time already spent creating campaign content.
+3. In **Zgłoszenia**, use **Dodaj zapytanie** to open the existing event form with the campaign selected. You can also import the [anonymous event format](#conversion-interchange). Use one independent event ID per enquiry and mark it qualified only after reviewing the submission in its source system. For example, a workshop enquiry can qualify when the dates and budget both fit. Contact details remain with the form provider.
+4. Compare total enquiries, qualified enquiries against the target, and projected effort. Figures count events. The same person can submit more than once. Newsletter signups, orders and unknown sources never count towards the target.
+5. When the target is met, review the evidence and select **Potwierdź popyt**. At least one attached list must have confirmed demand before adding another. Removing an enquiry that drops the count below the target clears that confirmation. Existing lists remain available.
+6. Use **Odłącz listę** to drop a pilot or replace its assumptions. The campaign and its events remain. Remove incorrect entries in **Kampanie i wyniki → Historia zdarzeń**. Clearing local history erases all lists with their campaigns.
+
+An affiliate offer requires explicit disclosure confirmation. Lightdesk includes a Polish advertising and commission notice in the text copied from the campaign. The disclosure stays attached to that campaign after detaching the list. Use a new campaign for a different purpose. Check the notice in the final placement yourself. Lightdesk never publishes these links, contacts leads or places orders.
+
+### Interest list API
+
+Use the [local portfolio API](#local-portfolio-api). Each campaign includes `interest` (null when detached), `affiliate`, and `share` for copying the full text with any disclosure. Keep `url` for attribution. Filter the events page with `GET /api/portfolio?interest=<campaign-tag>&page=0` for 25 enquiries at a time. Campaigns and totals still cover the whole portfolio.
+
+Send each action with the current campaign `tag` and string `version` to `POST /api/portfolio`. Reload after a write or a 409 conflict.
+
+- `interest` takes `kind` (`workshop`, `sailing`, `commission`, `presets`, `book`, `affiliate`), `target` (1–100,000), `fulfilment_minutes` (1–1,000,000) and `disclosed` (true only for affiliate campaigns).
+- `validate` requires `confirmed: true` and the current `results.qualified` count as `qualified`. The server checks both the count and the target.
+- `detach` removes the list settings and its validation. Detach before retiring an empty campaign.
+
 ## Prints and licensing
 
 Open **Portfolio → Wydruki i licencje → Zobacz przykład** to try a synthetic print with three copies left at PLN 350 each. The checkout and quote flows calculate a local total and prepare text to copy. They never reserve stock, charge customers, publish a listing, grant a license or send a message.

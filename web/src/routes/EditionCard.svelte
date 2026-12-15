@@ -1,13 +1,7 @@
 <script lang="ts">
+  import { request } from "./request";
   import PrintFrame from "./PrintFrame.svelte";
-  import {
-    type Offer,
-    type Receipt,
-    labels,
-    master,
-    money,
-    request,
-  } from "./editions";
+  import { type Offer, type Receipt, labels, master, money } from "./editions";
   let { offer, refresh }: { offer: Offer; refresh: () => Promise<void> } =
     $props();
   let design = $derived(offer.design),

@@ -242,6 +242,14 @@ CREATE TABLE IF NOT EXISTS portfolio_campaigns (
     cost_gr bigint NOT NULL CHECK (cost_gr >= 0),
     version bigint NOT NULL DEFAULT 1
 );
+ALTER TABLE portfolio_campaigns ADD COLUMN IF NOT EXISTS affiliate boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS interest_offers (
+    tag text PRIMARY KEY REFERENCES portfolio_campaigns(tag) ON DELETE CASCADE,
+    kind text NOT NULL CHECK (kind IN ('workshop','sailing','commission','presets','book','affiliate')),
+    target integer NOT NULL CHECK (target BETWEEN 1 AND 100000),
+    fulfilment_minutes integer NOT NULL CHECK (fulfilment_minutes BETWEEN 1 AND 1000000),
+    validated_at timestamptz
+);
 CREATE TABLE IF NOT EXISTS portfolio_events (
     owner boolean NOT NULL DEFAULT true REFERENCES instagram(one) ON DELETE CASCADE,
     event_id text PRIMARY KEY,
