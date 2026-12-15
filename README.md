@@ -330,6 +330,63 @@ Read `GET /api/portfolio?page=0` for totals, unknown results, campaigns, permitt
 - Use `{"action":"preview","events":[…]}` to validate and preview new events without writes. Use `import` with the same events and `consent: true` only after review. Responses include new, unchanged and unknown counts. A conflict returns 409.
 - `remove` requires `event_id` and `version`. Only empty campaigns can be removed with `retire` using `tag` and `version`. Only unused addresses can be removed with `unlink` using `key` and `url`. Removing a campaign prevents future matches to that link.
 
+## Prints and licensing
+
+Open **Portfolio → Wydruki i licencje → Zobacz przykład** to try a synthetic print with three copies left at PLN 350 each. The checkout and quote flows calculate a local total and prepare text to copy. They never reserve stock, charge customers, publish a listing, grant a license or send a message.
+
+### Prepare a collection
+
+1. In **Portfolio → Kampanie i wyniki → Adresy w portfolio**, register an existing page. Use a product page for checkout or any supported page for quotes.
+2. In **Archiwum**, refresh the trip, allow the current Lightroom export and confirm a portfolio match using the same page ID. Only managed Lightroom JPEGs have a full export digest. Camera JPEGs and RAW files are excluded.
+3. In **Wydruki i licencje**, select the match and choose the exact JPEG exported by Lightroom (up to 128 MiB and 100 megapixels). The local service compares its SHA-256 with Cinebase, decodes the image and applies EXIF orientation. It retains the revision, dimensions and a re-encoded preview up to 800 px without the original metadata. The uploaded file stays in memory during verification.
+4. Set a title and price in PLN. For a print, choose paper, dimensions (30–3000 mm per side) and an open edition or a limit of 1–100,000. The centered crop must retain at least 240 ppi on both axes at native resolution. For a license, specify use, territory, duration (1–120 months) and exclusivity. Licenses always use quotes.
+5. Check the mockup, crop, price and terms. Confirm the physical proof and paper for prints or check licensing conflicts for quotes. Confirm commercial rights separately. The frame preview only illustrates composition. Check color and print quality with the lab.
+6. Approve, filter offers by portfolio page and test the handoff. Use the existing site to handle orders or negotiate terms. Pause or resume locally as needed. Update your public site separately.
+
+Lightdesk checks the live Cinebase revision when verifying a file, creating or approving an offer, resuming, testing or recording a sale. After a refresh, a changed or missing source blocks the old offer. Revoking permission or a confirmed match invalidates approval. An offline trip blocks access until refreshed.
+
+### Manage stock
+
+- One print offer per library, JPEG digest and physical size shares stock across copies of that file. A new export digest starts separate inventory. Reconcile editions across edits and sales channels yourself.
+- Record only completed external print sales. Confirmation permanently increments the sold count. Import revenue separately in campaign results. A test has no effect on either figure.
+- Designs are fixed. Remove an unsold draft or paused offer to replace it. A linked offer protects its portfolio address from removal. Removing an offer leaves the verified preview available for reuse.
+- Keep independent sales records. Forgetting the trip or clearing all history erases its previews, offers and stock records, including sold editions.
+
+### Local editions API
+
+Read `GET /api/editions` for permitted `sources` and `offers`, or `GET /api/editions/example/3` for a synthetic receipt. Include `X-Lightdesk: 1` on all writes. Send the JPEG bytes as `image/jpeg` to `POST /api/editions/master/{trip}/{asset}/{revision}`. Use GET on the same path for the verified preview.
+
+Send JSON to `POST /api/editions`. Use the source identifiers returned by the list endpoint and integer grosz for prices.
+
+```json
+{
+  "action": "create",
+  "asset": "42",
+  "revision": "<SHA-256 hex>",
+  "destination": "ice",
+  "design": {
+    "title": "Glacier",
+    "price_gr": 35000,
+    "terms": {
+      "kind": "print",
+      "width_mm": 450,
+      "height_mm": 300,
+      "paper": "Cotton",
+      "limit": 10,
+      "checkout": true
+    }
+  }
+}
+```
+
+Set `limit` to `null` for an open edition or `checkout` to `false` for a quote. For a license, replace `terms` with `{"kind":"license","usage":"Website","territory":"PL","months":12,"exclusive":false}`.
+
+Subsequent actions take the offer's current `id` and `version` as strings. Reload after writes or a 409 conflict.
+
+- `approve` requires `commercial: true` and `proof: true`. Use `pause`, `resume` or `remove` without extra fields.
+- `test` takes `quantity` (1–100 available prints or one license) and returns the mode, summary, URL, quantity, `total_gr` and `charged: false`.
+- `record` requires a print quantity and `confirmed: true`. A stale version prevents a repeated sale from consuming stock twice.
+
 ## Private inbox
 
 Open **Skrzynka → Zobacz przykład** to try synthetic conversations without Instagram. The inbox accepts incoming text only. It never sends replies, marks Instagram messages as seen, follows users or likes comments. Live delivery is off by default.

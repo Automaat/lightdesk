@@ -256,3 +256,43 @@ CREATE TABLE IF NOT EXISTS portfolio_events (
 );
 CREATE INDEX IF NOT EXISTS portfolio_dates ON portfolio_events(day DESC, seq DESC);
 CREATE INDEX IF NOT EXISTS portfolio_tags ON portfolio_events(tag);
+
+CREATE TABLE IF NOT EXISTS edition_masters (
+    library text NOT NULL,
+    trip bigint NOT NULL,
+    asset bigint NOT NULL,
+    revision text NOT NULL,
+    width_px integer NOT NULL,
+    height_px integer NOT NULL,
+    preview bytea NOT NULL,
+    PRIMARY KEY (library,trip,asset,revision),
+    FOREIGN KEY (library,trip) REFERENCES archive_sync ON DELETE CASCADE,
+    FOREIGN KEY (library,asset) REFERENCES archive_assets ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS editions (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    library text NOT NULL,
+    trip bigint NOT NULL,
+    asset bigint NOT NULL,
+    revision text NOT NULL,
+    destination text NOT NULL REFERENCES portfolio_destinations(key) ON DELETE CASCADE,
+    design text NOT NULL,
+    print_size text,
+    version bigint NOT NULL DEFAULT 1,
+    approved_at timestamptz,
+    approved_rights bigint,
+    available boolean NOT NULL DEFAULT false,
+    sold integer NOT NULL DEFAULT 0 CHECK (sold >= 0),
+    FOREIGN KEY (library,trip,asset,revision) REFERENCES edition_masters ON DELETE CASCADE,
+    UNIQUE (library,revision,print_size)
+);
+
+CREATE OR REPLACE VIEW edition_sources AS
+    SELECT a.library,a.trip,a.asset,a.revision,a.rights_version,d.key AS destination,
+           d.kind AS page_kind,d.url
+    FROM archive_assets a JOIN archive_sync s USING(library,trip)
+    JOIN archive_links l USING(library,asset,revision)
+    JOIN portfolio_destinations d ON d.key=l.target
+    WHERE a.kind='lightroom' AND a.present AND a.rights='allowed'
+        AND NOT s.offline AND l.kind='portfolio' AND l.state='confirmed';

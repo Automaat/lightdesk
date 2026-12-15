@@ -34,6 +34,7 @@
       url: string;
       kind: keyof typeof kinds;
       matches: number;
+      has_offers: boolean;
     }[];
     total: Stats;
     unknown: Stats;
@@ -303,7 +304,7 @@
             <p>{d.url}</p>
             <div class="foot">Potwierdzone kadry · {d.matches}</div>
           </div>
-          {#if !data.campaigns.some((c) => c.destination === d.key)}
+          {#if !d.has_offers && !data.campaigns.some((c) => c.destination === d.key)}
             <button
               disabled={busy}
               onclick={() =>

@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import "./desk.css";
+  import Editions from "./Editions.svelte";
   import Portfolio from "./Portfolio.svelte";
   import Inbox from "./Inbox.svelte";
   import Experiments from "./Experiments.svelte";
   import Weekly from "./Weekly.svelte";
   import Archive from "./Archive.svelte";
   import Planner from "./Planner.svelte";
+  let editions = $state(false);
   let planWeek = $state("");
   let inspect = $state<{ trip: string; asset: string }>();
   const headings = {
@@ -285,7 +287,11 @@
   <div class="bar hero">
     <div>
       <small>{headings[view][0]}</small>
-      <h1>{headings[view][1]}</h1>
+      <h1>
+        {view === "portfolio" && editions
+          ? "Wydruki i licencje"
+          : headings[view][1]}
+      </h1>
     </div>
     {#if view !== "plan" && view !== "inbox" && view !== "portfolio"}<div
         class="buttons"
@@ -443,7 +449,25 @@
       >
     </nav>
     {#if view === "portfolio"}
-      <Portfolio posts={report.sample ? [] : items} />
+      <nav class="portfolio-sections" aria-label="Sekcje portfolio">
+        <button aria-pressed={!editions} onclick={() => (editions = false)}
+          >Kampanie i wyniki</button
+        >
+        <button aria-pressed={editions} onclick={() => (editions = true)}
+          >Wydruki i licencje</button
+        >
+      </nav>
+      {#if editions}
+        <Editions
+          campaigns={() => (editions = false)}
+          archive={() => {
+            inspect = undefined;
+            view = "archive";
+          }}
+        />
+      {:else}
+        <Portfolio posts={report.sample ? [] : items} />
+      {/if}
     {:else if view === "inbox"}
       <Inbox
         {urgent}
