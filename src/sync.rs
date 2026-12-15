@@ -358,6 +358,8 @@ async fn clear(app: &App, erase: bool) -> Result<(), Error> {
         tx.batch_execute("DELETE FROM weekly_plans;DELETE FROM archive_sync;DELETE FROM snapshots;DELETE FROM profile;DELETE FROM daily_reach;
             DELETE FROM account_history;DELETE FROM instagram;INSERT INTO instagram(disabled) VALUES(true);").await?;
     } else {
+        tx.execute("DELETE FROM post_reviews WHERE decision='approve'", &[])
+            .await?;
         tx.execute(
             "UPDATE instagram SET credential=NULL,issued_at=NULL,expires_at=NULL,disabled=true,
             scheduled=false,next_run=NULL,problem=NULL,failures=0",

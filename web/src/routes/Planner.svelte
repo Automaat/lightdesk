@@ -1,7 +1,19 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import Creative from "./Creative.svelte";
   import CopyEditor from "./CopyEditor.svelte";
+  import PostReview from "./PostReview.svelte";
+  let reviewing = $state(false),
+    deciding = $state(false),
+    currentWeek = $state("");
+  let elapsed = $state<Record<string, number>>({});
+  async function editPost(day: number) {
+    reviewing = false;
+    await tick();
+    const card = document.getElementById("plan-day-" + day);
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView({ block: "start" });
+  }
   let picks = $state<Record<number, number>>({});
   const goals = {
     growth: "Zasięg",
@@ -153,7 +165,8 @@
     const date = new Date(
       Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()),
     );
-    if (!week) week = shift(iso(date), 7 - ((date.getUTCDay() + 6) % 7));
+    currentWeek = shift(iso(date), -((date.getUTCDay() + 6) % 7));
+    if (!week) week = shift(currentWeek, 7);
     void fetch("/api/archive")
       .then(async (r) => {
         if (!r.ok) throw Error();
@@ -206,7 +219,7 @@
   {#if connected}
     <div class="dates">
       <button
-        disabled={busy}
+        disabled={busy || deciding}
         aria-label="Poprzedni tydzień"
         onclick={() => load(shift(week, -7))}>←</button
       >
@@ -215,11 +228,17 @@
         {shift(week, 6).slice(0, 4)}</strong
       >
       <button
-        disabled={busy}
+        disabled={busy || deciding}
         aria-label="Następny tydzień"
         onclick={() => load(shift(week, 7))}>→</button
       >
-      <button disabled={busy} onclick={() => load(week)}>Odśwież</button>
+      {#if currentWeek !== week}<button
+          disabled={busy || deciding}
+          onclick={() => load(currentWeek)}>Bieżący tydzień</button
+        >{/if}
+      <button disabled={busy || deciding} onclick={() => load(week)}
+        >Odśwież</button
+      >
     </div>
     {#if busy}<p role="status">Aktualizuję tydzień…</p>{/if}
     {#if data}
@@ -230,177 +249,213 @@
           materiałów. Plan uwzględnia 90 dni przerwy od publikacji.
         </p>
       {:else}
-        <details class="settings" open={!plan.cards.length}>
-          <summary>Tematy, cele i liczba publikacji</summary>
-          <fieldset disabled={busy}>
-            <label
-              >Tematy oddzielone przecinkami (do 12)<input
-                bind:value={topics}
-                maxlength="742"
-              /></label
-            >
-            <div class="controls">
-              <label
-                >Publikacje<select bind:value={count}
-                  >{#each [1, 2, 3, 4, 5, 6, 7] as n}<option value={n}
-                      >{n}</option
-                    >{/each}</select
-                ></label
-              >
-              <label
-                >Język publikacji<select bind:value={language}
-                  ><option value="pl">Polski</option><option value="en"
-                    >Angielski</option
-                  ></select
-                ></label
-              >
-            </div>
-            <div class="controls">
-              {#each Object.entries(goals) as [key, title]}
-                <label class="check"
-                  ><input
-                    type="checkbox"
-                    value={key}
-                    bind:group={focus}
-                  />{title}</label
-                >
-              {/each}
-            </div>
+        {#if plan.approved}
+          <nav class="tabs" aria-label="Praca nad tygodniem">
             <button
-              class="primary"
-              disabled={!focus.length || !topics.trim() || !plan.choices.length}
-              onclick={generate}
-              >{plan.cards.length
-                ? "Ułóż od nowa"
-                : "Zaproponuj tydzień"}</button
+              disabled={deciding || busy}
+              aria-pressed={!reviewing}
+              onclick={() => (reviewing = false)}>Przygotowanie</button
             >
-            <p class="foot">
-              Co tydzień zmieniamy kolejność tematów i celów. Pomijamy materiały
-              opublikowane w ostatnich 90 dniach. Jeśli zabraknie różnych ujęć,
-              propozycji będzie mniej.
-            </p>
-          </fieldset>
-        </details>
-        {#if plan.cards.length}
-          <div class="status">
-            <small
-              >{plan.approved ? "Zatwierdzony plan" : "Szkic"} · {plan.cards
-                .length} z {plan.settings?.count} pozycji</small
+            <button
+              disabled={deciding || busy}
+              aria-pressed={reviewing}
+              onclick={() => (reviewing = true)}>Przegląd postów</button
             >
-            {#if plan.invalidated}<p class="banner">
-                Zmieniły się materiały lub uzasadnienie wyboru. Sprawdź plan
-                ponownie.
-              </p>{/if}
-          </div>
-          {#each plan.cards as card (card.slot.day)}
-            {@const s = card.slot}
-            <article>
-              <div class="entry">
-                {#if card.kind}<button
-                    class="photo"
-                    aria-label={"Otwórz w archiwum #" + s.asset}
-                    disabled={busy}
-                    onclick={() => review(s)}
-                    ><img alt="" src={preview(s)} /></button
-                  >{:else}<span class="photo missing">Brak wersji</span>{/if}
-                <div>
-                  <small>{days[s.day]} · {display(card.date)}</small>
-                  <h2>{s.pillar}</h2>
-                  <strong
-                    >{goals[s.goal]} · {card.kind ? kind(card.kind) : "Brak"} · {s.language.toUpperCase()}</strong
-                  >
-                  <div class="foot">Wyjazd #{s.trip} · Kadr #{s.asset}</div>
-                </div>
-              </div>
-              <p>{card.brief}</p>
-              {#if card.why.length}<details>
-                  <summary>Dlaczego ten materiał?</summary
-                  >{#each card.why as reason}<div class="foot">
-                      {reason}
-                    </div>{/each}
-                </details>{/if}
-              {#if card.warnings.length}<div class="notice">
-                  {#each card.warnings as w}<div>{w}</div>{/each}
-                  {#if card.kind && !card.ready}<button
-                      disabled={busy}
-                      onclick={() => review(s)}>Sprawdź w archiwum</button
-                    >{/if}
-                </div>{/if}
-              <div class="controls">
-                <select
-                  aria-label={"Dzień dla #" + s.asset}
-                  value={s.day}
-                  disabled={busy}
-                  onchange={(e) => {
-                    const to = Number(e.currentTarget.value);
-                    e.currentTarget.value = String(s.day);
-                    edit({ action: "move", day: s.day, to });
-                  }}
-                >
-                  {#each days as day, i}<option value={i}>{day}</option>{/each}
-                </select>
-                <select
-                  aria-label={"Język dla #" + s.asset}
-                  value={s.language}
-                  disabled={busy}
-                  onchange={(e) => {
-                    const value = e.currentTarget.value;
-                    e.currentTarget.value = s.language;
-                    edit({ action: "language", day: s.day, language: value });
-                  }}
-                >
-                  <option value="pl">PL</option><option value="en">EN</option>
-                </select>
-                <button
-                  disabled={busy}
-                  onclick={() => {
-                    replacing = s;
-                    search = "";
-                    limit = 18;
-                    picker.showModal();
-                  }}>Wymień</button
-                >
-                {#if plan.cards.length > 1}<button
-                    disabled={busy}
-                    onclick={() => edit({ action: "remove", day: s.day })}
-                    >Usuń z planu</button
-                  >{/if}
-              </div>
-              {#if plan.approved}
-                {#key week + ":" + plan.version + ":" + s.day}
-                  <Creative
-                    {week}
-                    version={plan.version}
-                    slot={s}
-                    choices={plan.choices}
-                    onPick={() => (picks[s.day] = (picks[s.day] ?? 0) + 1)}
-                  />
-                  <CopyEditor
-                    {week}
-                    slot={s}
-                    plan={plan.version}
-                    generation={picks[s.day] ?? 0}
-                  />
-                {/key}
-              {/if}
-            </article>
-          {/each}
-          <div class="finish">
-            {#if !plan.approved}<button
-                class="primary"
-                disabled={!plan.ready || busy}
-                onclick={approve}>Zatwierdź cały plan</button
-              >{/if}
-            <p class="foot">
-              {plan.approved
-                ? "Plan zatwierdzony do dalszej pracy."
-                : plan.ready
-                  ? "Sprawdź tematy i daty przed zatwierdzeniem."
-                  : "Sprawdź prawa lub wymień niedostępne materiały."} Zatwierdzenie
-              nie publikuje postów.
-            </p>
-          </div>
+          </nav>
+          {#if reviewing && !busy}
+            {#key plan.version}
+              <PostReview
+                {week}
+                version={plan.version}
+                cards={plan.cards}
+                edit={editPost}
+                bind:busy={deciding}
+                bind:elapsed
+              />
+            {/key}
+          {/if}
         {/if}
+        <div hidden={plan.approved && reviewing}>
+          <details class="settings" open={!plan.cards.length}>
+            <summary>Tematy, cele i liczba publikacji</summary>
+            <fieldset disabled={busy}>
+              <label
+                >Tematy oddzielone przecinkami (do 12)<input
+                  bind:value={topics}
+                  maxlength="742"
+                /></label
+              >
+              <div class="controls">
+                <label
+                  >Publikacje<select bind:value={count}
+                    >{#each [1, 2, 3, 4, 5, 6, 7] as n}<option value={n}
+                        >{n}</option
+                      >{/each}</select
+                  ></label
+                >
+                <label
+                  >Język publikacji<select bind:value={language}
+                    ><option value="pl">Polski</option><option value="en"
+                      >Angielski</option
+                    ></select
+                  ></label
+                >
+              </div>
+              <div class="controls">
+                {#each Object.entries(goals) as [key, title]}
+                  <label class="check"
+                    ><input
+                      type="checkbox"
+                      value={key}
+                      bind:group={focus}
+                    />{title}</label
+                  >
+                {/each}
+              </div>
+              <button
+                class="primary"
+                disabled={!focus.length ||
+                  !topics.trim() ||
+                  !plan.choices.length}
+                onclick={generate}
+                >{plan.cards.length
+                  ? "Ułóż od nowa"
+                  : "Zaproponuj tydzień"}</button
+              >
+              <p class="foot">
+                Co tydzień zmieniamy kolejność tematów i celów. Pomijamy
+                materiały opublikowane w ostatnich 90 dniach. Jeśli zabraknie
+                różnych ujęć, propozycji będzie mniej.
+              </p>
+            </fieldset>
+          </details>
+          {#if plan.cards.length}
+            <div class="status">
+              <small
+                >{plan.approved ? "Zatwierdzony plan" : "Szkic"} · {plan.cards
+                  .length} z {plan.settings?.count} pozycji</small
+              >
+              {#if plan.invalidated}<p class="banner">
+                  Zmieniły się materiały lub uzasadnienie wyboru. Sprawdź plan
+                  ponownie.
+                </p>{/if}
+            </div>
+            {#each plan.cards as card (card.slot.day)}
+              {@const s = card.slot}
+              <article
+                id={"plan-day-" + s.day}
+                tabindex="-1"
+                aria-label={days[s.day] + " · " + s.pillar}
+              >
+                <div class="entry">
+                  {#if card.kind}<button
+                      class="photo"
+                      aria-label={"Otwórz w archiwum #" + s.asset}
+                      disabled={busy}
+                      onclick={() => review(s)}
+                      ><img alt="" src={preview(s)} /></button
+                    >{:else}<span class="photo missing">Brak wersji</span>{/if}
+                  <div>
+                    <small>{days[s.day]} · {display(card.date)}</small>
+                    <h2>{s.pillar}</h2>
+                    <strong
+                      >{goals[s.goal]} · {card.kind ? kind(card.kind) : "Brak"} ·
+                      {s.language.toUpperCase()}</strong
+                    >
+                    <div class="foot">Wyjazd #{s.trip} · Kadr #{s.asset}</div>
+                  </div>
+                </div>
+                <p>{card.brief}</p>
+                {#if card.why.length}<details>
+                    <summary>Dlaczego ten materiał?</summary
+                    >{#each card.why as reason}<div class="foot">
+                        {reason}
+                      </div>{/each}
+                  </details>{/if}
+                {#if card.warnings.length}<div class="notice">
+                    {#each card.warnings as w}<div>{w}</div>{/each}
+                    {#if card.kind && !card.ready}<button
+                        disabled={busy}
+                        onclick={() => review(s)}>Sprawdź w archiwum</button
+                      >{/if}
+                  </div>{/if}
+                <div class="controls">
+                  <select
+                    aria-label={"Dzień dla #" + s.asset}
+                    value={s.day}
+                    disabled={busy}
+                    onchange={(e) => {
+                      const to = Number(e.currentTarget.value);
+                      e.currentTarget.value = String(s.day);
+                      edit({ action: "move", day: s.day, to });
+                    }}
+                  >
+                    {#each days as day, i}<option value={i}>{day}</option
+                      >{/each}
+                  </select>
+                  <select
+                    aria-label={"Język dla #" + s.asset}
+                    value={s.language}
+                    disabled={busy}
+                    onchange={(e) => {
+                      const value = e.currentTarget.value;
+                      e.currentTarget.value = s.language;
+                      edit({ action: "language", day: s.day, language: value });
+                    }}
+                  >
+                    <option value="pl">PL</option><option value="en">EN</option>
+                  </select>
+                  <button
+                    disabled={busy}
+                    onclick={() => {
+                      replacing = s;
+                      search = "";
+                      limit = 18;
+                      picker.showModal();
+                    }}>Wymień</button
+                  >
+                  {#if plan.cards.length > 1}<button
+                      disabled={busy}
+                      onclick={() => edit({ action: "remove", day: s.day })}
+                      >Usuń z planu</button
+                    >{/if}
+                </div>
+                {#if plan.approved}
+                  {#key week + ":" + plan.version + ":" + s.day}
+                    <Creative
+                      {week}
+                      version={plan.version}
+                      slot={s}
+                      choices={plan.choices}
+                      onPick={() => (picks[s.day] = (picks[s.day] ?? 0) + 1)}
+                    />
+                    <CopyEditor
+                      {week}
+                      slot={s}
+                      plan={plan.version}
+                      generation={picks[s.day] ?? 0}
+                    />
+                  {/key}
+                {/if}
+              </article>
+            {/each}
+            <div class="finish">
+              {#if !plan.approved}<button
+                  class="primary"
+                  disabled={!plan.ready || busy}
+                  onclick={approve}>Zatwierdź cały plan</button
+                >{/if}
+              <p class="foot">
+                {plan.approved
+                  ? "Plan zatwierdzony do dalszej pracy."
+                  : plan.ready
+                    ? "Sprawdź tematy i daty przed zatwierdzeniem."
+                    : "Sprawdź prawa lub wymień niedostępne materiały."} Zatwierdzenie
+                nie publikuje postów.
+              </p>
+            </div>
+          {/if}
+        </div>
       {/if}
     {/if}
   {:else if !error}<p>

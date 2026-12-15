@@ -1,4 +1,5 @@
 mod compose;
+mod desk;
 use super::{
     App, Config, Error, Json, Path, Reply, Router, Scope, State, Value, get, json, planner, post,
     renders,
@@ -10,6 +11,10 @@ use std::collections::BTreeSet;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
+        .route(
+            "/api/plan/{week}/review",
+            get(desk::list).post(desk::decide),
+        )
         .route("/api/plan/{week}/copy/{day}", get(read).post(save))
         .route("/api/plan/{week}/copy/{day}/draft", post(draft))
         .route("/api/plan/{week}/copy/{day}/speech", post(speech))
@@ -124,7 +129,11 @@ impl Content {
     }
 }
 
-fn metadata(cfg: &Config, facts: &mut [Fact]) -> Result<(), Error> {
+fn hydrate(cfg: &Config, mut reviews: Vec<Review>) -> Result<Vec<Review>, Error> {
+    let mut facts = reviews
+        .iter_mut()
+        .flat_map(|r| r.facts.iter_mut())
+        .collect::<Vec<_>>();
     let db = rusqlite::Connection::open_with_flags(
         &cfg.catalog,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -172,7 +181,58 @@ fn metadata(cfg: &Config, facts: &mut [Fact]) -> Result<(), Error> {
             fact.exposure = exposure;
         }
     }
-    Ok(())
+    for r in &mut reviews {
+        r.binding = renders::hash(
+            json!([
+                r.library, r.week, r.day, r.plan, r.creative, r.language, r.facts
+            ])
+            .to_string()
+            .as_bytes(),
+        );
+    }
+    Ok(reviews)
+}
+
+// Resolve a single editor or the whole week from one plan, one set of renders
+// and one catalog read per trip, even when cards share carousel slides.
+async fn prepare(
+    app: &App,
+    scope: Scope,
+    week: NaiveDate,
+    only: Option<(u8, String)>,
+) -> Result<Vec<Review>, Error> {
+    let cfg = scope.0.clone().ok_or(Error::Archive)?;
+    let plan = planner::read(State(app.clone()), scope, Path(week))
+        .await?
+        .0;
+    if plan["approved"] != true {
+        return Err(Error::PlanChanged);
+    }
+    let versions = renders::current_versions(app, &cfg, week, &plan).await?;
+    let mut rows = vec![];
+    for card in plan["cards"].as_array().ok_or(Error::Plan)? {
+        let day = card["slot"]["day"].as_u64().ok_or(Error::Plan)? as u8;
+        let language = match &only {
+            Some((id, _)) if *id != day => continue,
+            Some((_, lang)) => lang.clone(),
+            None => card["slot"]["language"]
+                .as_str()
+                .ok_or(Error::Plan)?
+                .to_owned(),
+        };
+        let selected = versions
+            .iter()
+            .find(|v| v["chosen"] == true && v["request"]["day"] == day);
+        rows.push(prepare_card(
+            &cfg, week, &plan, card, day, language, selected,
+        )?);
+    }
+    if rows.is_empty() {
+        return Err(Error::Plan);
+    }
+    tokio::task::spawn_blocking(move || hydrate(&cfg, rows))
+        .await
+        .map_err(|_| Error::Offline)?
 }
 
 async fn review(
@@ -184,21 +244,21 @@ async fn review(
     if !matches!(lang.language.as_str(), "pl" | "en") {
         return Err(Error::Copy);
     }
-    let cfg = scope.0.clone().ok_or(Error::Archive)?;
-    let plan = planner::read(State(app.clone()), scope, Path(week))
+    prepare(app, scope, week, Some((day, lang.language)))
         .await?
-        .0;
-    if plan["approved"] != true {
-        return Err(Error::PlanChanged);
-    }
-    let card = plan["cards"]
-        .as_array()
-        .and_then(|v| v.iter().find(|c| c["slot"]["day"] == day))
-        .ok_or(Error::Plan)?;
-    let selected = renders::current_versions(app, &cfg, week, &plan)
-        .await?
-        .into_iter()
-        .find(|v| v["chosen"] == true && v["request"]["day"] == day);
+        .pop()
+        .ok_or(Error::Plan)
+}
+
+fn prepare_card(
+    cfg: &Config,
+    week: NaiveDate,
+    plan: &Value,
+    card: &Value,
+    day: u8,
+    language: String,
+    selected: Option<&Value>,
+) -> Result<Review, Error> {
     let order = selected
         .as_ref()
         .and_then(|v| v["request"]["order"].as_array())
@@ -226,13 +286,6 @@ async fn review(
             exposure: None,
         });
     }
-    let source = cfg.clone();
-    let facts = tokio::task::spawn_blocking(move || {
-        metadata(&source, &mut facts)?;
-        Ok::<_, Error>(facts)
-    })
-    .await
-    .map_err(|_| Error::Offline)??;
     let creative = selected
         .as_ref()
         .and_then(|v| v["version"].as_str())
@@ -242,27 +295,14 @@ async fn review(
         .and_then(|v| v["request"]["kind"].as_str())
         .unwrap_or("plan")
         .to_owned();
-    let binding = renders::hash(
-        json!([
-            cfg.library,
-            week,
-            day,
-            plan["version"],
-            creative,
-            lang.language,
-            facts
-        ])
-        .to_string()
-        .as_bytes(),
-    );
     Ok(Review {
         library: cfg.library.clone(),
         plan: plan["version"].as_str().ok_or(Error::Plan)?.into(),
         week,
         day: day.into(),
-        language: lang.language,
+        language,
         goal: card["slot"]["goal"].as_str().ok_or(Error::Plan)?.into(),
-        binding,
+        binding: String::new(),
         creative,
         format,
         facts,

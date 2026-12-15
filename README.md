@@ -198,6 +198,21 @@ Only **Poproś model o wybór** sends a request after confirmation. The service 
 - POST to that path with `/speech` before the query, passing `binding` and string `asset`, to request excerpts for a video in scope. POST to `/draft` with `binding`, `notes` and boolean `provider` to propose alternatives without saving. Notes contain `visual` (one description per ordered source), `voice` (transcribed text), optional `cue` (asset ID and start in ms), and booleans `technical` and `location`.
 - POST to the base copy path with `binding`, `expected` (string version or empty initially), `content` and `approve`. Content contains `notes` and `text`. Text contains `hook`, `caption`, `cta` and the ordered `alt` array. The combined caption is limited to 2,200 characters. Reserve approval and model use for explicit human decisions.
 
+## Weekly post review
+
+Open **Plan tygodnia → Przegląd postów** on an approved week. Use **Bieżący tydzień** to jump back from next week. No action here schedules a post or writes to Instagram.
+
+- **Kalendarz** shows the planned days in order. **Dziś** shows today's entries within the selected week. **Pomysły** collects unfinished and deferred posts for that week. Deferred items keep their original dates. Rejected posts stay in the calendar and can be restored.
+- **Edytuj** focuses the preparation card. Save changes before returning to review. Only saved media and text appear in the review. Select a render and approve the copy in the planned language. The account ID comes from the local profile bound by a CSV import or Instagram access. A demo or disconnected account cannot approve posts.
+- Inspect the actual 4:5 slides for feed posts, or the silent 9:16 preview and cover for Reels, behind-the-scenes clips and Stories. Check the caption, ordered alt text, account and channel. Choose a future local time on the planned day. Check the displayed UTC offset, especially when travelling or crossing a daylight saving transition. **Akceptuj** records that exact choice. To change the time, use **Cofnij akceptację** and approve again.
+- The timer measures focused, visible review time per plan version while decisions remain. It pauses during requests and preparation, stops after the last decision and resets on leaving the planner or reloading the page. Compare a real session with the 10–15 minute target. No timing data leaves the page.
+
+### Review API
+
+- `GET /api/plan/{monday}/review` checks the approved plan, catalog revisions, current selections, account and editorial records. The response includes a per-card `expected` token. Private notes stay in the editor.
+- POST to that path with `X-Lightdesk: 1`, the zero-based `day`, `expected` and `action` (`defer`, `reject`, `reset` or `approve`). Only approval takes `at`, an RFC 3339 timestamp with an explicit offset and zero seconds. Reserve decisions for the photographer.
+- The server binds each approval to the plan, selected render and its ordered artifacts, language, saved text revision, account, channel and exact time. A stale token returns 409. Consumers must revalidate the current decision before use. A stored decision alone is insufficient. Disconnecting clears approvals. Trip and account erasure remove the corresponding decisions.
+
 ## Instagram Login
 
 The connector is optional. CSV and JSON imports work offline. For a professional account, follow [Meta's Instagram Login guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login) and [insights guide](https://developers.facebook.com/documentation/instagram-platform/insights). Lightdesk asks for `instagram_business_basic` and `instagram_business_manage_insights` only. Test app roles and production access separately.

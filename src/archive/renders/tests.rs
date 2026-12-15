@@ -134,7 +134,7 @@ async fn database_snapshots_renders() {
     db.execute("UPDATE archive_assets SET rights='allowed'", &[])
         .await
         .unwrap();
-    let week = "2027-01-04".parse().unwrap();
+    let week = "2099-01-05".parse().unwrap();
     let update = |v: Value| {
         planner::update(
             State(app.clone()),
@@ -290,6 +290,12 @@ async fn database_snapshots_renders() {
     let _ = super::super::forget(State(app), scope, Path(1), "FORGET".into())
         .await
         .unwrap();
+    assert!(
+        db.query("SELECT * FROM post_reviews", &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         db.query_one("SELECT count(*) FROM creative_files", &[])
             .await
@@ -346,6 +352,101 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
     };
     save().await.unwrap().error_for_status().unwrap();
     assert_eq!(read().await["approved"], true);
+    let review = url.replace("/copy/3", "/review");
+    let db = app.connect().await.unwrap();
+    let card = || async {
+        let v = http
+            .get(&review)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert!(!v.to_string().contains("notes"));
+        v["cards"][0].clone()
+    };
+    let decide = |item: &Value, action: &str, at: Option<&str>| {
+        http.post(&review)
+            .header("X-Lightdesk", "1")
+            .json(&json!({"day":3,"expected":item["expected"],"action":action,"at":at}))
+            .send()
+    };
+    let at = Some("2099-01-08T00:30:00+02:00");
+    let missing = card().await;
+    assert_eq!(missing["ready"], false);
+    assert_eq!(decide(&missing, "approve", at).await.unwrap().status(), 422);
+    db.execute("INSERT INTO profile(account_id) VALUES('42')", &[])
+        .await
+        .unwrap();
+    let first = card().await;
+    assert_eq!(first["channel"], "feed");
+    assert_eq!(first["text"]["alt"], json!(["A", "B"]));
+    assert_eq!(first["ready"], true);
+    assert_eq!(decide(&missing, "approve", at).await.unwrap().status(), 409);
+    for invalid in [
+        None,
+        Some("2099-01-07T22:30:00Z"),
+        Some("2099-01-08T10:01:01Z"),
+    ] {
+        assert_eq!(
+            decide(&first, "approve", invalid).await.unwrap().status(),
+            422
+        );
+    }
+    for action in ["defer", "reject", "reset"] {
+        decide(&card().await, action, None)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert_eq!(
+            card().await["state"],
+            if action == "reset" { "pending" } else { action }
+        );
+    }
+    assert_eq!(decide(&first, "approve", at).await.unwrap().status(), 409);
+    let approve = || async {
+        decide(&card().await, "approve", at)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let v = card().await;
+        assert_eq!(v["at"].as_str(), at);
+        assert_eq!(v["state"], "approve");
+        v
+    };
+    approve().await;
+    db.execute(
+        "UPDATE post_reviews SET slot_time='2099-01-08T11:00:00+02:00'",
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(card().await["state"], "changed");
+    approve().await;
+    db.execute("UPDATE profile SET account_id='43'", &[])
+        .await
+        .unwrap();
+    assert_eq!(card().await["state"], "changed");
+    let saved = approve().await;
+    let mut edited = body.clone();
+    edited["expected"] = read().await["version"].clone();
+    edited["content"]["text"]["caption"] = json!("new caption");
+    http.post(format!("{url}?language=pl"))
+        .header("X-Lightdesk", "1")
+        .json(&edited)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(card().await["state"], "changed");
+    assert_eq!(decide(&saved, "approve", at).await.unwrap().status(), 409);
+    approve().await;
     let config = Config {
         library: cfg.library.clone(),
         catalog: cfg.catalog.clone(),
@@ -367,6 +468,10 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
     )
     .await
     .unwrap();
+    let swapped = card().await;
+    assert_eq!(swapped["state"], "changed");
+    assert_eq!(swapped["channel"], "reels");
+    assert_eq!(decide(&swapped, "approve", at).await.unwrap().status(), 422);
     let next = read().await;
     assert_eq!(next["approved"], false);
     assert_eq!(next["content"], Value::Null);
