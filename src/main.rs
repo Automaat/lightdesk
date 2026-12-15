@@ -1,6 +1,7 @@
 mod archive;
 mod audit;
 mod data;
+mod experiments;
 mod meta;
 mod oauth;
 mod sync;
@@ -45,6 +46,9 @@ enum Error {
     PlanChanged,
     Render,
     Copy,
+    Journal,
+    Experiment,
+    TestChanged,
     Decision,
     Publication,
     Provider,
@@ -81,6 +85,18 @@ impl IntoResponse for Error {
             Self::Publication => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź akceptację, termin, format i kolejkę. Przy braku dostępu pobierz pliki ręcznie.",
+            ),
+            Self::TestChanged => (
+                StatusCode::CONFLICT,
+                "Eksperyment zmienił się. Odśwież listę i sprawdź grupy.",
+            ),
+            Self::Journal => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Nie udało się odczytać dziennika publikacji Cinebase. Sprawdź dane wyjazdu.",
+            ),
+            Self::Experiment => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź hipotezę, warianty i podział publikacji. Każdy post może należeć tylko do jednej grupy tego testu.",
             ),
             Self::Decision => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -358,6 +374,7 @@ async fn main() -> Result<()> {
         .route("/api/audit", get(audit::weekly))
         .route("/api/demo", get(demo))
         .route("/api/import", post(import))
+        .merge(experiments::routes())
         .merge(sync::routes())
         .merge(archive::routes(
             archive.clone(),

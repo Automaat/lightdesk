@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import "./desk.css";
+  import Experiments from "./Experiments.svelte";
   import Weekly from "./Weekly.svelte";
   import Archive from "./Archive.svelte";
   import Planner from "./Planner.svelte";
@@ -17,6 +18,7 @@
     reach: number | null;
     saves: number | null;
     shares: number | null;
+    boosted: boolean | null;
   };
   type Group = {
     format: string;
@@ -70,7 +72,7 @@
     if (
       action === "erase" &&
       !confirm(
-        "Usunąć całą lokalną historię, plany, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+        "Usunąć całą lokalną historię, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
       )
     )
       return;
@@ -265,7 +267,9 @@
           ? "Archiwum"
           : view === "plan"
             ? "Plan tygodnia"
-            : "Twoje publikacje"}
+            : view === "tests"
+              ? "Eksperymenty"
+              : "Twoje publikacje"}
       </h1>
     </div>
     {#if view !== "plan"}<div class="buttons">
@@ -398,6 +402,9 @@
       <button aria-pressed={view === "weekly"} onclick={() => (view = "weekly")}
         >Raport tygodniowy</button
       >
+      <button aria-pressed={view === "tests"} onclick={() => (view = "tests")}
+        >Eksperymenty</button
+      >
       <button
         aria-pressed={view === "archive"}
         onclick={() => {
@@ -419,6 +426,11 @@
           view = "archive";
         }}
       />
+    {:else if view === "tests"}
+      {#key report.sample}<Experiments
+          posts={items}
+          sample={report.sample}
+        />{/key}
     {:else if view === "weekly"}
       {#key report.sample}
         <Weekly sample={report.sample} revision={report} />

@@ -109,6 +109,40 @@ Choose a trip or **Wszystkie wyjazdy** to compare synced trips. **Cała lista** 
 - Agents may propose a link via `POST /api/archive/{trip}/review` with JSON fields `asset` (string), `revision`, `kind` (`publication` or `portfolio`), `target` (string), `action` (`suggest`) and `expected` (empty for a new proposal). A portfolio ID permits letters, digits, hyphens and underscores up to 80 characters. Reserve confirmations and rights decisions for human review in the dashboard. The local API trusts processes on this machine. Stale decisions return 409.
 - All writes require `X-Lightdesk: 1`. No external publishing or cloud image analysis runs during archive review.
 
+## Publication experiments
+
+Open **Eksperymenty** and choose **Nowy test** after importing your own data or connecting an account. The demo shows a read-only example. Record one hypothesis, two variants, one format and one outcome before assigning posts. Compare the opening frame, EXIF details, a recurring series, photographer presence or publication time. For a timing test, define both time ranges and their time zone in the variant labels.
+
+- Use **Zmień grupy** to assign posts manually. The design stays fixed. Each post can appear once per test. The picker covers the latest 2,000 posts. You can save empty groups and come back after publication. The account can hold 100 tests with up to 200 posts each.
+- Confirm organic distribution individually when it is unknown. A recorded promotion in any snapshot overrides that confirmation. Inconsistent publication dates or formats exclude the post. **Pomiary i wykluczenia** shows the measurement and any reason for exclusion.
+- Each post contributes its closest observation to day seven within ±12 hours. Ties favor the earlier observation. Positive reach and a measured outcome are required. Compare median saves, shares or follows per 1,000 reached accounts, or total watch seconds per reached account for videos and reels. Each arm shows its range and sample size.
+- Lightdesk suggests repeating a variant only when every assignment has a usable result, each group has at least three posts and the ranges are strictly separated. This is a descriptive rule. Topic, audience and timing can explain differences even when the ranges are disjoint.
+- Current and future cards in unapproved plans show the most recently edited qualifying test for stills (images and carousels) or motion (reels and videos). The date cutoff uses UTC. Refresh the plan to see new results. Advice leaves saved content, approvals and the publication queue untouched.
+
+Agents can read `GET /api/experiments` or add `?sample=true` for synthetic data. Send JSON to `POST /api/experiments` with `X-Lightdesk: 1`. For example, register an empty test with the following body.
+
+```json
+{
+  "action": "create",
+  "design": {
+    "hypothesis": "Do exposure settings lead to more saves?",
+    "factor": "exif",
+    "format": "image",
+    "metric": "saves",
+    "variants": ["With settings", "Without settings"]
+  },
+  "cohorts": { "groups": [[], []], "organic": [] }
+}
+```
+
+Use `assign` with the returned string `id`, `version` and replacement `cohorts` containing two arrays of media IDs and the IDs explicitly confirmed as organic. Use `remove` with `id` and `version` to delete a test. Stale versions return 409. Removing a test preserves the underlying post observations.
+
+### Cinebase references
+
+Under **Inspiracje z Cinebase**, select a server-authorized trip and choose **Wczytaj dziennik**. This explicitly reads its [private publication journal](https://github.com/Automaat/cinebase/blob/main/EDITING.md#private-publication-journal) for the current view. Older Studio catalogs without journal support show an availability notice. The equivalent request is `POST /api/archive/{trip}/references` with `X-Lightdesk: 1` and the plain text body `IMPORT`.
+
+The view includes reference titles, hooks, openings and shot durations. It summarizes published entries through today and compares openings over the last 30 UTC dates against the preceding 30. Saves and shares are raw counts. Missing metrics stay missing. These observations stay separate from Instagram tests and planner suggestions. Lightdesk omits the journal URL, asset and calendar title fields, fetches no linked media, and writes nothing to either database during this read.
+
 ## Weekly planning
 
 Open **Plan tygodnia** after syncing at least one trip. The first view starts next Monday in your local calendar. Select 1–7 posts, a default language (Polish or English), up to 12 comma-separated pillars and one or more objectives. **Zaproponuj tydzień** saves a local draft. A new week inherits settings from the most recent accessible plan in the preceding 12 weeks.
@@ -244,7 +278,7 @@ As an alternative, store the numeric Instagram user ID in `~/.config/lightdesk/i
 - **Pobierz starsze posty** advances the saved cursor by up to three more pages per click. Older posts are measured now. This does not reconstruct past post metrics. The cursor and measurements commit together. Historical pages do not postpone the daily job.
 - Temporary errors retry on the schedule after five minutes, doubling up to six hours. Quota errors pause syncs for the numeric Retry-After interval between one minute and seven days, defaulting to an hour. Access failures stop the schedule. Reconnect and enable it again.
 - **Odłącz konto** stops local access and removes the encrypted token. Revoke the grant separately on Instagram. User-managed token files remain disabled until explicitly reconnected. Remove those files yourself when no longer needed.
-- **Pobierz historię JSON** exports all post observations, follower history and daily reach. **Usuń lokalną historię** clears the database history, binding, schedule and stored token after confirmation. It leaves local configuration, downloaded exports, backups and Instagram itself untouched.
+- **Pobierz historię JSON** exports all post observations, follower history, daily reach, experiment designs and group assignments. **Usuń lokalną historię** clears the database history, binding, schedule and stored token after confirmation. It leaves local configuration, downloaded exports, backups and Instagram itself untouched.
 - Tests use a simulated Graph endpoint and a separate PostgreSQL schema. A real login requires a configured app, callback and account.
 
 ## Publication queue

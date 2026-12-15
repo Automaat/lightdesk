@@ -29,3 +29,4 @@ cinebase.json
 *.sqlite*
 renderer.json
 copy-provider.json
+publishing.json

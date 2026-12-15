@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { factors, metrics, formats, format, type Hint } from "./experiments";
   import Creative from "./Creative.svelte";
   import CopyEditor from "./CopyEditor.svelte";
   import PublicationQueue from "./PublicationQueue.svelte";
@@ -43,6 +44,7 @@
     slot: Slot;
     date: string;
     brief: string;
+    suggestion?: Hint;
     why: string[];
     warnings: string[];
     ready: boolean;
@@ -371,6 +373,21 @@
                   </div>
                 </div>
                 <p>{card.brief}</p>
+                {#if card.suggestion}
+                  {@const hint = card.suggestion}
+                  <div class="learning">
+                    <strong
+                      >Test #{hint.id} · {formats[hint.format]} · {factors[
+                        hint.factor
+                      ]}</strong
+                    >
+                    <p>Spróbuj ponownie wariantu „{hint.variant}”.</p>
+                    <div class="foot">
+                      {metrics[hint.metric]} · mediana {format(hint.median)} ({hint.n}
+                      postów) wobec {format(hint.other)} ({hint.otherN} postów)
+                    </div>
+                  </div>
+                {/if}
                 {#if card.why.length}<details>
                     <summary>Dlaczego ten materiał?</summary
                     >{#each card.why as reason}<div class="foot">
@@ -602,6 +619,12 @@
     width: 100%;
     aspect-ratio: 1;
     object-fit: cover;
+  }
+  .learning {
+    background: #e5eee6;
+    padding: 12px;
+    border-radius: 10px;
+    margin: 12px 0;
   }
   .notice {
     line-height: 1.55;
