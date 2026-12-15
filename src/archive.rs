@@ -1,6 +1,7 @@
 mod copy;
 mod curation;
 mod planner;
+mod portfolio;
 pub(crate) mod publishing;
 mod references;
 pub(crate) mod renders;
@@ -25,6 +26,10 @@ pub fn routes(config: Option<Config>, renderer: Option<renders::Engine>) -> Rout
         .merge(renders::routes(renderer))
         .merge(copy::routes())
         .merge(publishing::routes())
+        .route(
+            "/api/portfolio",
+            get(portfolio::list).post(portfolio::change),
+        )
         .route("/api/archive", get(trips))
         .route("/api/plan/{week}", get(planner::read).post(planner::update))
         .route("/api/shortlist", get(curation::shortlist))

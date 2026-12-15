@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import "./desk.css";
+  import Portfolio from "./Portfolio.svelte";
   import Inbox from "./Inbox.svelte";
   import Experiments from "./Experiments.svelte";
   import Weekly from "./Weekly.svelte";
@@ -8,7 +9,16 @@
   import Planner from "./Planner.svelte";
   let planWeek = $state("");
   let inspect = $state<{ trip: string; asset: string }>();
-  let view = $state("overview");
+  const headings = {
+    overview: ["Instagram / Analityka", "Twoje publikacje"],
+    weekly: ["Instagram / Analityka", "Raport tygodniowy"],
+    tests: ["Instagram / Analityka", "Eksperymenty"],
+    archive: ["Cinebase / Materiały", "Archiwum"],
+    plan: ["Instagram / Redakcja", "Plan tygodnia"],
+    inbox: ["Instagram / Kontakt", "Skrzynka"],
+    portfolio: ["Portfolio / Sprzedaż", "Kampanie i wyniki"],
+  };
+  let view = $state<keyof typeof headings>("overview");
   let urgent = $state<number>();
   let generation = 0;
   async function checkInbox() {
@@ -86,7 +96,7 @@
     if (
       action === "erase" &&
       !confirm(
-        "Usunąć całą lokalną historię, skrzynkę, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+        "Usunąć całą lokalną historię, dane portfolio i sprzedaży, skrzynkę, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
       )
     )
       return;
@@ -274,28 +284,12 @@
 <main class="wrap">
   <div class="bar hero">
     <div>
-      <small
-        >{view === "archive"
-          ? "Cinebase / Materiały"
-          : view === "inbox"
-            ? "Instagram / Kontakt"
-            : view === "plan"
-              ? "Instagram / Redakcja"
-              : "Instagram / Analityka"}</small
-      >
-      <h1>
-        {view === "archive"
-          ? "Archiwum"
-          : view === "inbox"
-            ? "Skrzynka"
-            : view === "plan"
-              ? "Plan tygodnia"
-              : view === "tests"
-                ? "Eksperymenty"
-                : "Twoje publikacje"}
-      </h1>
+      <small>{headings[view][0]}</small>
+      <h1>{headings[view][1]}</h1>
     </div>
-    {#if view !== "plan" && view !== "inbox"}<div class="buttons">
+    {#if view !== "plan" && view !== "inbox" && view !== "portfolio"}<div
+        class="buttons"
+      >
         {#if account?.connected}<button
             disabled={busy}
             onclick={() => request("sync", "")}>Pobierz z Meta</button
@@ -409,7 +403,7 @@
         </div>
       </details>
     {/if}
-    {#if report.sample && view !== "archive" && view !== "plan" && view !== "inbox"}
+    {#if report.sample && !["archive", "plan", "inbox", "portfolio"].includes(view)}
       <div class="banner">
         <span
           ><strong>Tryb demonstracyjny.</strong> To przykładowe publikacje. Zaimportuj
@@ -443,8 +437,14 @@
           <span class="urgent" aria-live="polite">Pilne · {urgent}</span
           >{/if}</button
       >
+      <button
+        aria-pressed={view === "portfolio"}
+        onclick={() => (view = "portfolio")}>Portfolio</button
+      >
     </nav>
-    {#if view === "inbox"}
+    {#if view === "portfolio"}
+      <Portfolio posts={report.sample ? [] : items} />
+    {:else if view === "inbox"}
       <Inbox
         {urgent}
         oncount={(count) => {

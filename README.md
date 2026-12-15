@@ -281,6 +281,55 @@ As an alternative, store the numeric Instagram user ID in `~/.config/lightdesk/i
 - **Pobierz historię JSON** exports all post observations, follower history, daily reach, experiment designs and group assignments. **Usuń lokalną historię** clears the database history, binding, schedule and stored token after confirmation. It leaves local configuration, downloaded exports, backups and Instagram itself untouched.
 - Tests use a simulated Graph endpoint and a separate PostgreSQL schema. A real login requires a configured app, callback and account.
 
+## Portfolio attribution
+
+Choose **Portfolio** to track local sales activity, including before connecting Instagram. No customer list, webhook endpoint, browsing data or new Instagram permissions are required. The dashboard reads no shop or form submissions by itself.
+
+1. In **Adresy w portfolio** add a public HTTPS URL for a gallery, product or contact page. Use a canonical lowercase hostname and a simple ASCII path, without credentials, ports, query parameters or fragments. Polish and English pages such as `/pl/trips/glacier` and `/trips/glacier` can have distinct keys. Lightdesk does not visit these addresses.
+2. Use the same key in **Archiwum → Portfolio** to confirm which captures belong to that page. Counts include confirmed current revisions from available, permitted trips. A match grants no publication or commercial rights. Forgetting a trip clears those matches. Public page addresses and commercial history remain independent.
+3. In **Nowa kampania na Instagramie** select the destination, supply a unique public slug and optionally associate an imported post. Copy the generated URL for your bio, story or other placement. Each link carries `utm_source=instagram`, `utm_medium=social`, `utm_campaign` (slug) and `utm_content` (a random 128-bit tag). Use a new campaign per placement if you need separate results. Private post and capture IDs stay out of the URL.
+4. Record creative minutes and campaign costs in PLN. **Edytuj czas i koszty** changes neither the public URL nor previous attribution. The displayed hourly rate is attributed order revenue divided by the recorded hours, rounded to the nearest grosz. Leave time empty for an unknown rate. Costs include the campaign expense once plus individual fulfillment costs. Avoid entering the same expense twice.
+5. Under **Dodaj wynik lub importuj JSON**, enter an individual event or preview an anonymous JSON array. Check the source and amounts before explicitly authorizing storage. A manual entry receives a fresh ID. For repeat imports use stable event IDs. Use **Historia zdarzeń** to remove an incorrect record before importing a correction.
+
+### Conversion interchange
+
+Only export events you have permission to measure. Keep customer names, email, message text, order references and other personal fields in the source system. Generate an independent random ID once per event. Never use a customer identifier. The following examples are synthetic.
+
+```json
+[
+  {"event_id":"11111111111111111111111111111111","day":"2026-01-03","kind":"enquiry","qualified":true,"utm_content":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  {"event_id":"22222222222222222222222222222222","day":"2026-01-04","kind":"signup"},
+  {"event_id":"33333333333333333333333333333333","day":"2026-01-05","kind":"order","revenue_gr":25999,"cost_gr":3100}
+]
+```
+
+- Use a UTC day from 2000 through today. Only enquiries accept and require a boolean qualification decision. Record confirmed newsletter signups and paid orders. An order requires nonnegative integer revenue and cost in **grosz**. For example, 25999 represents PLN 259.99. Convert other currencies outside Lightdesk. The per-amount maximum is 1,000,000,000 grosz.
+- Event IDs and supplied content tags are 32 lowercase hexadecimal characters. Copy the original `utm_content` from the measured visit. Omit it or use null when unavailable. Missing, unmatched and pre-campaign tags count under **Nieznane źródło** and contribute to overall totals only. The date check has day precision. Shared links can change hands, so attribution describes the recorded tag, without establishing causality.
+- The importer rejects extra fields, duplicate IDs within a batch and conflicting reimports. Repeating identical data skips stored events. Each batch commits atomically. Use 1–1,000 events per batch and files up to 1 MiB in the browser. The single local workspace supports 500 destinations, 1,000 campaigns and 100,000 events. Full local history erasure clears all three, including entries created before login. Analytics downloads exclude commercial records.
+
+### Optional contact form handoff
+
+The [portfolio adapter](integrations/portfolio.mjs) works with a form that constructs `new FormData(form)`. Installing it on the public portfolio is a separate deployment. For direct contact links, declare these inputs in the site's static form markup and call `connectPortfolioForm(form)` once from the site's client script after importing the module. Localize the notice for the audience.
+
+```html
+<input type="hidden" name="ld_event">
+<input type="hidden" name="ld_content">
+<label><input type="checkbox" name="ld_consent" value="yes">
+  Allow this enquiry and its campaign source to be counted in portfolio statistics.
+</label>
+```
+
+The optional checkbox starts unchecked. The adapter runs locally on form serialization. It reads only the current page URL, keeps an event ID through retries until form reset and sends no network request. It uses no cookies or cross-page tracking. Navigation from a gallery to a form without the original tags loses attribution. On the private side, call `enquiry(fields, utcDay, qualified)` only for confirmed form submissions. Export the non-null results as the JSON array above. Keep the original submissions in the form provider. For signups and orders use the same interchange from the authoritative provider.
+
+### Local portfolio API
+
+Read `GET /api/portfolio?page=0` for totals, unknown results, campaigns, permitted match counts and 25 recent events per page. Send JSON and `X-Lightdesk: 1` to `POST /api/portfolio`.
+
+- `destination` takes `key`, `kind` (`gallery`, `product`, `contact`) and `url`. Use 1–80 letters, digits, underscores or hyphens for the key.
+- `campaign` takes `destination` (key), `slug` (same character set, lowercase, starting with a letter), optional `post` (media ID), optional `minutes` and `cost_gr`. Update effort with `effort`, `tag`, `version`, `minutes` and `cost_gr`.
+- Use `{"action":"preview","events":[…]}` to validate and preview new events without writes. Use `import` with the same events and `consent: true` only after review. Responses include new, unchanged and unknown counts. A conflict returns 409.
+- `remove` requires `event_id` and `version`. Only empty campaigns can be removed with `retire` using `tag` and `version`. Only unused addresses can be removed with `unlink` using `key` and `url`. Removing a campaign prevents future matches to that link.
+
 ## Private inbox
 
 Open **Skrzynka → Zobacz przykład** to try synthetic conversations without Instagram. The inbox accepts incoming text only. It never sends replies, marks Instagram messages as seen, follows users or likes comments. Live delivery is off by default.

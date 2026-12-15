@@ -225,3 +225,34 @@ CREATE TABLE IF NOT EXISTS inbox_items (
 );
 CREATE INDEX IF NOT EXISTS inbox_thread ON inbox_items(thread,id DESC);
 CREATE INDEX IF NOT EXISTS inbox_age ON inbox_items(happened);
+
+CREATE TABLE IF NOT EXISTS portfolio_destinations (
+    owner boolean NOT NULL DEFAULT true REFERENCES instagram(one) ON DELETE CASCADE,
+    key text PRIMARY KEY,
+    kind text NOT NULL CHECK(kind IN ('gallery','product','contact')),
+    url text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS portfolio_campaigns (
+    tag text PRIMARY KEY,
+    slug text NOT NULL UNIQUE,
+    destination text NOT NULL REFERENCES portfolio_destinations(key) ON DELETE CASCADE,
+    post text,
+    created timestamptz NOT NULL DEFAULT now(),
+    minutes integer CHECK (minutes > 0),
+    cost_gr bigint NOT NULL CHECK (cost_gr >= 0),
+    version bigint NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS portfolio_events (
+    owner boolean NOT NULL DEFAULT true REFERENCES instagram(one) ON DELETE CASCADE,
+    event_id text PRIMARY KEY,
+    day date NOT NULL,
+    kind text NOT NULL CHECK(kind IN ('enquiry','signup','order')),
+    qualified boolean,
+    revenue_gr bigint,
+    cost_gr bigint,
+    tag text REFERENCES portfolio_campaigns(tag) ON DELETE CASCADE,
+    fingerprint bytea NOT NULL,
+    seq bigint GENERATED ALWAYS AS IDENTITY
+);
+CREATE INDEX IF NOT EXISTS portfolio_dates ON portfolio_events(day DESC, seq DESC);
+CREATE INDEX IF NOT EXISTS portfolio_tags ON portfolio_events(tag);
