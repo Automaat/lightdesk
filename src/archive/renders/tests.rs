@@ -84,6 +84,15 @@ fn synthetic(engine: &Engine) -> Config {
         )
         .unwrap();
     }
+    db.set_speech(
+        3,
+        &[cinebase_catalog::Cue {
+            start_ms: 0,
+            end_ms: 500,
+            text: "A synthetic voice".into(),
+        }],
+    )
+    .unwrap();
     let trip = db
         .save_trip(
             &Trip {
@@ -261,6 +270,7 @@ async fn database_snapshots_renders() {
             );
         }
     }
+    check_copy_order(&app, &cfg, week).await;
     let visible = || versions(&app, scope.clone(), week);
     assert_eq!(visible().await.unwrap().len(), 5);
     db.execute(
@@ -290,4 +300,90 @@ async fn database_snapshots_renders() {
     db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
         .await
         .unwrap();
+}
+
+async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
+    let router = super::super::routes(
+        Some(Config {
+            library: cfg.library.clone(),
+            catalog: cfg.catalog.clone(),
+            trips: cfg.trips.clone(),
+        }),
+        None,
+    )
+    .with_state(app.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/api/plan/{week}/copy/3",
+        listener.local_addr().unwrap()
+    );
+    let worker = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let read = || async {
+        http.get(format!("{url}?language=pl"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let album = read().await;
+    assert_eq!(album["format"], "carousel");
+    assert_eq!(album["facts"][0]["asset"], "2");
+    assert_eq!(album["facts"][1]["asset"], "1");
+    let body = json!({"binding":album["binding"],"approve":true,"expected":"","content":{
+        "notes":{"visual":["A","B"],"voice":"","technical":false,"location":false},
+        "text":{"hook":"","cta":"","caption":"test","alt":["A","B"]}
+    }});
+    let save = || {
+        http.post(format!("{url}?language=pl"))
+            .header("X-Lightdesk", "1")
+            .json(&body)
+            .send()
+    };
+    save().await.unwrap().error_for_status().unwrap();
+    assert_eq!(read().await["approved"], true);
+    let config = Config {
+        library: cfg.library.clone(),
+        catalog: cfg.catalog.clone(),
+        trips: cfg.trips.clone(),
+    };
+    let scope = Extension(Some(Arc::new(config)));
+    let rows = versions(app, scope.clone(), week).await.unwrap();
+    let movie = rows
+        .iter()
+        .find(|r| r["request"]["kind"] == "makingof")
+        .unwrap();
+    let _ = select(
+        State(app.clone()),
+        scope,
+        Path((week, movie["version"].as_str().unwrap().to_string())),
+        Json(Pick {
+            expected: album["creative"].as_str().unwrap().into(),
+        }),
+    )
+    .await
+    .unwrap();
+    let next = read().await;
+    assert_eq!(next["approved"], false);
+    assert_eq!(next["content"], Value::Null);
+    assert_eq!(save().await.unwrap().status(), 409);
+    assert!(!next.to_string().contains("synthetic voice"));
+    let cues = http
+        .post(format!("{url}/speech?language=pl"))
+        .header("X-Lightdesk", "1")
+        .json(&json!({"binding":next["binding"],"asset":"3"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(cues["cues"][0]["text"], "A synthetic voice");
+    worker.abort();
 }

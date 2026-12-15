@@ -28,3 +28,4 @@ lightdesk-week-*.json
 cinebase.json
 *.sqlite*
 renderer.json
+copy-provider.json

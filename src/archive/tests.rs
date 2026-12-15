@@ -468,6 +468,121 @@ async fn database_snapshots_archive() {
         .unwrap();
 }
 
+async fn check_copy(http: &reqwest::Client, base: &str) {
+    let url = format!("{base}?language=pl");
+    let read = || async {
+        http.get(&url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let initial = read().await;
+    assert_eq!(initial["facts"][0]["asset"], "1");
+    assert_eq!(initial["facts"][0]["camera"], Value::Null);
+    for s in [
+        "secret",
+        "private",
+        "speech",
+        "final.jpg",
+        "catalog.sqlite",
+        "outsider",
+        "gps",
+    ] {
+        assert!(!initial.to_string().contains(s));
+    }
+    let en = http
+        .get(format!("{base}?language=en"))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_ne!(en["binding"], initial["binding"]);
+    let notes = json!({"voice":"Test autorski","visual":["Granatowe niebo"],"technical":true,"location":false});
+    let draft = |lang: &str, context: &Value| {
+        http.post(format!("{base}/draft?language={lang}"))
+            .header("X-Lightdesk", "1")
+            .json(&json!({"binding":context["binding"],"notes":notes,"provider":false}))
+            .send()
+    };
+    let choices = draft("pl", &initial)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let english = draft("en", &en)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let first = &choices["variants"][0];
+    assert_eq!(first["caption"], "Test autorski");
+    assert_eq!(first["alt"][0], "Granatowe niebo");
+    assert_ne!(first["hook"], english["variants"][0]["hook"]);
+    assert_eq!(choices["style"]["examples"], 0);
+    assert_eq!(draft("pl", &en).await.unwrap().status(), 409);
+    let content = json!({"notes":notes,"text":first});
+    let save = |v: &Value, body: &Value, approve: bool| {
+        http.post(&url).header("X-Lightdesk","1")
+        .json(&json!({"binding":v["binding"],"expected":v["version"],"content":body,"approve":approve})).send()
+    };
+    let mut incomplete = content.clone();
+    incomplete["text"]["alt"] = json!([""]);
+    assert_eq!(
+        save(&initial, &incomplete, true).await.unwrap().status(),
+        422
+    );
+    save(&initial, &incomplete, false)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(save(&initial, &content, true).await.unwrap().status(), 409);
+    save(&read().await, &content, true)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let stored = read().await;
+    assert_eq!(stored["approved"], true);
+    assert_eq!(stored["content"]["text"], *first);
+    let next = draft("pl", &initial)
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(next["style"]["examples"], 1);
+    let english = draft("en", &en)
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(english["style"]["examples"], 0);
+    assert_eq!(
+        http.post(format!("{base}/speech?language=pl"))
+            .json(&json!({"binding":initial["binding"],"asset":"5"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+}
+
 #[tokio::test]
 async fn database_snapshots_planner() {
     if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
@@ -599,10 +714,20 @@ async fn database_snapshots_planner() {
     approve(&ready).await.unwrap().error_for_status().unwrap();
     let ok = read().await;
     assert_eq!(ok["approved"], true);
+    let url = format!("{week}/copy/{other}");
+    check_copy(&http, &url).await;
     let _ = change(&app, &cfg, "rights", "", "blocked", "allowed")
         .await
         .unwrap();
     assert_eq!(read().await["approved"], false);
+    assert_eq!(
+        http.get(format!("{url}?language=pl"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
     let _ = change(&app, &cfg, "rights", "", "allowed", "blocked")
         .await
         .unwrap();
@@ -673,6 +798,14 @@ async fn database_snapshots_planner() {
         .await
         .unwrap();
     assert_eq!(read().await["cards"], json!([]));
+    assert_eq!(
+        client
+            .query_one("SELECT count(*) FROM editorial_copy", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        0
+    );
     task.abort();
     client
         .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))

@@ -32,7 +32,9 @@
     version,
     slot,
     choices,
+    onPick,
   }: {
+    onPick: () => void;
     week: string;
     version: string;
     slot: Ref & { day: number };
@@ -114,6 +116,7 @@
         await api(root + "/" + active, {
           expected: versions.find((v) => v.chosen)?.version ?? "",
         });
+      if (action === "pick") onPick();
       const res = await api(root);
       enabled = res.enabled;
       versions = res.versions.filter(
