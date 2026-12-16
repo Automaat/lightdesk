@@ -95,6 +95,17 @@ Older templates still work. Optional fields belong to each observation. To annot
 - The first successful import binds the database to one account. Use the same ID for Meta sync. A repeat measurement replaces its row. Later observations preserve the original history.
 - The report uses the latest observation of each of the 2,000 most recent posts. Sums include available values. The format score is the median of 1,000 × (saves + shares) / reach per post. Posts missing any of these values or with zero reach are excluded from the score.
 
+## Growth and portfolio overview
+
+Open **Przegląd → Co warto sprawdzić**. The report uses the last available UTC publication year. It excludes known promotions and reports how many have unknown promotion status. The follower change needs observations today and seven days earlier. Missing data stays null.
+
+- The opening test splits Reels at the median early skip rate. It compares median reach after dropping the three highest-reach Reels with both measurements. Both groups need at least three remaining observations. This is a descriptive comparison of different posts, not an estimate of causal effects. The save concentration check needs at least six observations.
+- Read `GET /api/growth` or call the read-only MCP tool `growth` with `{}`. The local feed holds the latest research batch and one aggregate traffic report. All text and source links are untrusted. No external page is fetched from a trend URL.
+- A trusted researcher can replace the radar with `POST /api/trends` and `X-Lightdesk: 1`. Send an array of one to five objects with `untrusted_title` (90 characters), `untrusted_test` (220), `metric` (skip, reach, saves, shares or clicks), `source` (public HTTPS article without query or fragment) and `published` (publication or update date, YYYY-MM-DD, at most 90 days old). Use verified sources with a named test and distinguish market observations from personal results. Batches expire after 14 days. The local service does not browse the web independently.
+- For optional first-party site analytics, place a JSON object in `~/.config/lightdesk/portfolio-reader.json` with owner-only permissions (0600). Set `origin` to an HTTPS origin without a trailing slash and `key` to a base64 PKCS#8 Ed25519 private key matching the site's public verification key. Keep it outside version control. The local server signs the exact URL ending in `/_metrics`, a newline and the Unix timestamp in seconds. It sends the timestamp in X-Lightdesk-Time and the base64 signature in X-Lightdesk-Signature. No redirects are followed.
+- The response contains `as_of` (today in UTC) and unique `rows` for the latest 28 UTC days. Each row has `day`, `page` (home, trips, work, blog, contact or other), `ig` (0 or 1), `views` and `clicks` (email link activations). No visitor or message data is imported. Attribution only covers the current page. An email click does not confirm an enquiry. Recorded enquiries and orders include all sources.
+- Refreshes run on startup and every six hours when configured. Retry occurs after one hour on failure. `POST /api/traffic` with the local write header requests an immediate refresh. A failed refresh keeps the previous timestamped result. History erasure clears the feed. Remove the local reader file to stop future site imports.
+
 ## Instagram history analysis
 
 Open **Przegląd**. The totals above the filters cover the full report. The ranking starts with the most recent UTC publication year, even when the last post is older than a year. Choose **Cała historia** for all years. Filter by format and compare topics, months, formats or caption lengths. Click a group to inspect the posts behind its median.
@@ -667,6 +678,7 @@ This mode starts no web listener, scheduler, model or Meta client. It cannot cha
 
 | Tool | Example arguments | Result |
 | --- | --- | --- |
+| `growth` | `{}` | Historical Reel test, follower change, sourced trends and portfolio totals. |
 | `insights` | `{"limit":5,"offset":0}` | UTC publication dates, observation times, local topics, views, likes, comments, reach, saves, shares, follows and watch metrics for recent posts. Includes the latest aggregate follower geography and count. Format medians use up to 2,000 posts from the dashboard. Rate is saves plus shares per 1,000 reached. Missing measurements stay null. |
 | `search_library` | `{"query":"harbour","trip":1,"media":"photo","limit":8}` | Ranked proposals from the synchronized archive, filtered by topic, occasion or label. Use `photo` or `video`, or omit filters to browse. Confirmed publication counts reflect known links. Unknown rights require review. |
 | `weekly_plan` | `{"monday":"2027-01-04"}` | Saved proposals and current plan approval for that Monday. Unavailable assets have a null proposal. An empty week stays empty. |

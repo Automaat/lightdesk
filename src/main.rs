@@ -3,12 +3,14 @@ mod archive;
 mod audit;
 mod data;
 mod experiments;
+mod growth;
 mod inbox;
 mod legacy;
 mod meta;
 mod oauth;
 mod ops;
 mod sync;
+mod traffic;
 
 use anyhow::{Context, Result};
 use axum::{
@@ -486,6 +488,9 @@ async fn main() -> Result<()> {
         .layer(axum::Extension(archive.clone().map(Arc::new)))
         .route("/api/report", get(dashboard))
         .route("/api/analysis", get(analysis::read))
+        .route("/api/growth", get(growth::read))
+        .route("/api/trends", post(growth::update))
+        .route("/api/traffic", post(traffic::refresh))
         .route("/api/topics", post(analysis::save))
         .route("/api/audit", get(audit::weekly))
         .route("/api/demo", get(demo))
@@ -520,6 +525,7 @@ async fn main() -> Result<()> {
     if let Some(cfg) = archive {
         tokio::spawn(archive::publishing::worker(app.clone(), Arc::new(cfg)));
     }
+    tokio::spawn(traffic::worker(app.clone()));
     tokio::spawn(sync::worker(app));
     println!("Lightdesk http://127.0.0.1:8790");
     axum::serve(listener, routes).await?;

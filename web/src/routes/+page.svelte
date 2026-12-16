@@ -6,6 +6,7 @@
   import Portfolio from "./Portfolio.svelte";
   import Inbox from "./Inbox.svelte";
   import Experiments from "./Experiments.svelte";
+  import Growth from "./Growth.svelte";
   import Analysis from "./Analysis.svelte";
   import Weekly from "./Weekly.svelte";
   import Archive from "./Archive.svelte";
@@ -512,6 +513,15 @@
         <div><small>Udostępnienia</small><b>{format(sum("shares"))}</b></div>
         <div><small>Ostatni pomiar</small><b>{day(latest)}</b></div>
       </section>
+      {#if !report.sample}
+        {#key report}<Growth
+            tests={() => (view = "tests")}
+            portfolio={() => {
+              campaigns();
+              view = "portfolio";
+            }}
+          />{/key}
+      {/if}
       {#key report.sample}
         <Analysis
           posts={items}
@@ -519,7 +529,14 @@
           weekly={() => (view = "weekly")}
         />
       {/key}
-    {:else}<h2>Brak publikacji</h2>
+    {:else}<Growth
+        tests={() => (view = "tests")}
+        portfolio={() => {
+          campaigns();
+          view = "portfolio";
+        }}
+      />
+      <h2>Brak publikacji</h2>
       <button onclick={() => request("demo")}>Pokaż przykład</button>{/if}
     <details>
       <summary>Jak dodać statystyki?</summary>
