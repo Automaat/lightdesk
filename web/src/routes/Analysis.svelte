@@ -48,6 +48,11 @@
   };
   const measures = {
     reach: "Zasięg",
+    views: "Wyświetlenia",
+    likes: "Polubienia",
+    comments: "Komentarze",
+    skip: "Pominięcia w 3 s (%)",
+    average: "Średni czas oglądania (s)",
     saves: "Zapisania",
     shares: "Udostępnienia",
     follows: "Nowe obserwacje",
@@ -90,7 +95,11 @@
   let index = $derived(new Map(posts.map((p) => [p.media_id, p])));
   let groups = $derived(
     [...(data?.groups ?? [])].sort((a, b) =>
-      dimension === "month" ? 0 : (b[1].median ?? -1) - (a[1].median ?? -1),
+      dimension === "month"
+        ? 0
+        : metric === "skip"
+          ? (a[1].median ?? 101) - (b[1].median ?? 101)
+          : (b[1].median ?? -1) - (a[1].median ?? -1),
     ),
   );
   let max = $derived(Math.max(1, ...groups.map((g) => g[1].median ?? 0)));
@@ -264,7 +273,7 @@
             {/if}
             {#if stats.trimmed !== null}
               <p>
-                Po pominięciu trzech najwyższych wyników mediana wynosi <strong
+                Po pominięciu trzech najlepszych wyników mediana wynosi <strong
                   >{fmt(stats.trimmed)}</strong
                 >
                 ({stats.n - 3} pom.).
@@ -282,9 +291,12 @@
       <p class="foot">
         Najnowsze pomiary z różnych etapów życia postów. Promowane w wybranym
         roku i formacie · {data.promoted}. Bez informacji o promocji · {data.unknown_promotion}.
-        {#if metric === "watch"}Łączny czas oglądania na konto w zasięgu
-          obejmuje powtórki.{:else if metric === "rate"}Łącznie na 1000 kont w
-          zasięgu publikacji.{/if}
+        {#if metric === "skip"}Odsetek początkowych odtworzeń pominiętych w
+          ciągu pierwszych 3 sekund. Mniej oznacza lepszy wynik.{:else if metric === "average"}Czas
+          oglądania podzielony przez liczbę początkowych odtworzeń. Porównuj
+          rolki o podobnej długości.{:else if metric === "watch"}Łączny czas
+          oglądania na konto w zasięgu obejmuje powtórki.{:else if metric === "rate"}Łącznie
+          na 1000 kont w zasięgu publikacji.{/if}
         <button class="link" onclick={weekly}>Porównaj po 7 dniach →</button>
       </p>
       <section class="list">

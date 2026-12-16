@@ -133,6 +133,14 @@ impl App {
         }
         let days = source.daily(28).await?;
         let (posts, next) = source.fetch(cursor).await?;
+        let audience = if older {
+            None
+        } else {
+            Some((
+                source.demographic("country").await?,
+                source.demographic("city").await?,
+            ))
+        };
         if !posts.is_empty() {
             data::validate(&posts)?
         }
@@ -140,11 +148,12 @@ impl App {
         let tx = db.transaction().await?;
         Self::bind(&tx, &source.account).await?;
         Self::insert(&tx, &posts).await?;
-        tx.execute(
-            "INSERT INTO account_history(observed_at,followers) VALUES(now(),$1)",
-            &[&followers],
-        )
-        .await?;
+        if let Some((countries, cities)) = audience {
+            tx.execute(
+                "INSERT INTO account_history(observed_at,followers,countries,cities) VALUES(now(),$1,$2::text::jsonb,$3::text::jsonb)",
+                &[&followers,&countries,&cities],
+            ).await?;
+        }
         for (end, reach) in days {
             let sql = "INSERT INTO daily_reach VALUES($1,$2)
                 ON CONFLICT(period_end) DO UPDATE SET reach=excluded.reach";
@@ -152,7 +161,8 @@ impl App {
         }
         tx.execute(
             "UPDATE instagram SET
-            older_cursor=CASE WHEN $1 OR last_success IS NULL THEN $2 ELSE older_cursor END,
+            older_cursor=CASE WHEN $1 OR last_success IS NULL OR (NOT extended_insights AND older_cursor IS NULL) THEN $2 ELSE older_cursor END,
+            extended_insights=extended_insights OR NOT $1,
             last_success=CASE WHEN $1 THEN last_success ELSE now() END,
             failures=0,problem=NULL,retry_at=NULL,
             next_run=CASE WHEN scheduled AND NOT $1 THEN now()+interval '1 day' ELSE next_run END",

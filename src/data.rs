@@ -16,6 +16,11 @@ pub struct Post {
     pub saves: Option<i64>,
     pub shares: Option<i64>,
     pub follows: Option<i64>,
+    pub views: Option<i64>,
+    pub likes: Option<i64>,
+    pub comments: Option<i64>,
+    pub avg_watch_ms: Option<i64>,
+    pub skip_pct: Option<f64>,
     pub watch_ms: Option<i64>,
     pub duration_s: Option<i64>,
     pub caption_chars: Option<i64>,
@@ -71,10 +76,21 @@ pub fn validate(rows: &[Post]) -> Result<(), Error> {
                         || label.chars().count() > 80
                         || label.chars().any(char::is_control)
                 })
-            || [p.reach, p.saves, p.shares, p.follows, p.watch_ms]
-                .into_iter()
-                .flatten()
-                .any(|v| !(0..=1_000_000_000_000).contains(&v))
+            || p.skip_pct.is_some_and(|v| !(0.0..=100.0).contains(&v))
+            || [
+                p.reach,
+                p.saves,
+                p.shares,
+                p.follows,
+                p.watch_ms,
+                p.views,
+                p.likes,
+                p.comments,
+                p.avg_watch_ms,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|v| !(0..=1_000_000_000_000).contains(&v))
         {
             return Err(Error::Invalid);
         }

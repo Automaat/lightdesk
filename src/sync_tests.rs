@@ -79,6 +79,11 @@ fn graph(fault: Arc<AtomicUsize>) -> Router {
         .route(
             "/v27.0/42/insights",
             get(|Query(q): Query<Params>| async move {
+                if q["metric"]=="follower_demographics" {
+                    assert_eq!(q["timeframe"],"this_month");
+                    if q["breakdown"]=="city" {return Json(json!({"error":{"code":10}}))}
+                    return Json(json!({"data":[{"name":"follower_demographics","total_value":{"breakdowns":[{"dimension_keys":["country"],"results":[{"dimension_values":["DE"],"value":200}]}]}}]}))
+                }
                 assert_eq!(q["metric"], "reach");
                 let day = json!({"value":100,"end_time":"2025-11-02T08:00:00+0000"});
                 Json(json!({"data":[{"name":"reach","values":[day]}]}))
@@ -196,6 +201,8 @@ async fn database_snapshots_oauth_and_scheduler() {
     assert_eq!(before["agent_reads"][0]["tool"], "insights");
     assert_eq!(before["agent_reads"][0]["count"], 4);
     assert_eq!(before["posts"].as_array().unwrap().len(), 4);
+    assert_eq!(before["followers"][0]["countries"]["reported"], 200);
+    assert!(before["followers"][0]["cities"].is_null());
     assert_eq!(before["daily_reach"].as_array().unwrap().len(), 1);
     let lock = app.guard().unwrap();
     assert!(matches!(app.attempt(Mode::Recent).await, Err(Error::Busy)));

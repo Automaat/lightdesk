@@ -32,6 +32,11 @@ enum Dimension {
 enum Metric {
     #[default]
     Reach,
+    Views,
+    Likes,
+    Comments,
+    Average,
+    Skip,
     Saves,
     Shares,
     Follows,
@@ -43,6 +48,11 @@ impl Metric {
     fn value(self, p: &Post) -> Option<f64> {
         Some(match self {
             Self::Reach => p.reach? as f64,
+            Self::Views => p.views? as f64,
+            Self::Likes => p.likes? as f64,
+            Self::Comments => p.comments? as f64,
+            Self::Average => p.avg_watch_ms? as f64 / 1000.,
+            Self::Skip => p.skip_pct?,
             Self::Saves => p.saves? as f64,
             Self::Shares => p.shares? as f64,
             Self::Follows => p.follows? as f64,
@@ -75,10 +85,18 @@ struct Stats {
 }
 
 fn stats(rows: &[&Row], metric: Metric) -> Stats {
-    // The ranking is descending, with missing measurements at the end.
+    // Best first, with missing measurements at the end.
     let values: Vec<_> = rows.iter().filter_map(|row| row.value).collect();
     let n = values.len();
-    let additive = matches!(metric, Metric::Saves | Metric::Shares | Metric::Follows);
+    let additive = matches!(
+        metric,
+        Metric::Saves
+            | Metric::Shares
+            | Metric::Follows
+            | Metric::Likes
+            | Metric::Comments
+            | Metric::Views
+    );
     Stats {
         count: rows.len(),
         n,
@@ -154,10 +172,12 @@ fn analyze(
             group,
         });
     }
-    rows.sort_by(|a, b| {
-        b.value
+    rows.sort_by(|a, b| match (opts.metric, a.value, b.value) {
+        (Metric::Skip, Some(x), Some(y)) => x.total_cmp(&y),
+        _ => b
+            .value
             .partial_cmp(&a.value)
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .unwrap_or(std::cmp::Ordering::Equal),
     });
     let mut grouped = BTreeMap::<_, Vec<_>>::new();
     for row in &rows {
@@ -276,6 +296,31 @@ pub async fn save(
 mod tests {
     use super::*;
     use crate::archive::tests::db_fixture;
+
+    #[test]
+    fn lower_skips_rank_first_and_average_is_per_initial_play() {
+        let mut posts = data::parse(crate::EXAMPLE).unwrap();
+        posts.truncate(3);
+        posts[0].skip_pct = Some(100.1);
+        assert!(data::validate(&posts).is_err());
+        posts[0].skip_pct = Some(34.5);
+        posts[1].skip_pct = Some(0.);
+        posts[1].avg_watch_ms = Some(9250);
+        assert_eq!(Metric::Average.value(&posts[1]), Some(9.25));
+        let result = analyze(
+            posts,
+            BTreeMap::new(),
+            Options {
+                metric: Metric::Skip,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(result.summary.n, 2);
+        assert_eq!(result.summary.median, Some(17.25));
+        assert_eq!(result.rows[0].value, Some(0.));
+        assert!(result.rows[2].value.is_none());
+    }
 
     #[test]
     fn ranking_preserves_zeros_and_limits_the_outlier_check() {

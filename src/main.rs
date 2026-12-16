@@ -274,8 +274,8 @@ impl App {
     async fn insert(tx: &tokio_postgres::Transaction<'_>, rows: &[Post]) -> Result<(), Error> {
         let insert = tx.prepare(
             "INSERT INTO snapshots(media_id,observed_at,published_at,format,title,reach,saves,shares,
-             follows,watch_ms,duration_s,caption_chars,boosted,audience,language,subject,hook)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT(media_id,observed_at) DO UPDATE SET
+             follows,watch_ms,duration_s,caption_chars,boosted,audience,language,subject,hook,views,likes,comments,avg_watch_ms,skip_pct)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) ON CONFLICT(media_id,observed_at) DO UPDATE SET
          published_at=excluded.published_at,format=excluded.format,title=excluded.title,
          reach=excluded.reach,saves=excluded.saves,shares=excluded.shares,
          follows=excluded.follows,
@@ -286,7 +286,12 @@ impl App {
          audience=excluded.audience,
          language=excluded.language,
          subject=excluded.subject,
-         hook=excluded.hook",
+         hook=excluded.hook,
+         views=excluded.views,
+         likes=excluded.likes,
+         comments=excluded.comments,
+         avg_watch_ms=excluded.avg_watch_ms,
+         skip_pct=excluded.skip_pct",
         ).await?;
         for p in rows {
             tx.execute(
@@ -309,6 +314,11 @@ impl App {
                     &p.language,
                     &p.subject,
                     &p.hook,
+                    &p.views,
+                    &p.likes,
+                    &p.comments,
+                    &p.avg_watch_ms,
+                    &p.skip_pct,
                 ],
             )
             .await?;
@@ -337,6 +347,11 @@ fn post_row(r: tokio_postgres::Row) -> Post {
         language: r.get("language"),
         subject: r.get("subject"),
         hook: r.get("hook"),
+        views: r.get("views"),
+        likes: r.get("likes"),
+        comments: r.get("comments"),
+        avg_watch_ms: r.get("avg_watch_ms"),
+        skip_pct: r.get("skip_pct"),
     }
 }
 

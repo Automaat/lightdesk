@@ -59,7 +59,16 @@ CREATE TABLE IF NOT EXISTS daily_reach (
   reach bigint NOT NULL
 );
 
+ALTER TABLE instagram ADD COLUMN IF NOT EXISTS extended_insights boolean NOT NULL DEFAULT false;
+ALTER TABLE account_history
+  ADD COLUMN IF NOT EXISTS countries jsonb,
+  ADD COLUMN IF NOT EXISTS cities jsonb;
 ALTER TABLE snapshots
+  ADD COLUMN IF NOT EXISTS views bigint,
+  ADD COLUMN IF NOT EXISTS likes bigint,
+  ADD COLUMN IF NOT EXISTS comments bigint,
+  ADD COLUMN IF NOT EXISTS avg_watch_ms bigint,
+  ADD COLUMN IF NOT EXISTS skip_pct double precision CHECK (skip_pct BETWEEN 0 AND 100),
   ADD COLUMN IF NOT EXISTS follows bigint,
   ADD COLUMN IF NOT EXISTS watch_ms bigint,
   ADD COLUMN IF NOT EXISTS duration_s bigint,
