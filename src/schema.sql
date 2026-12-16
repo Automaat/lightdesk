@@ -50,6 +50,20 @@ CREATE TABLE IF NOT EXISTS agent_reads (
   tool text NOT NULL CHECK (tool IN ('insights','search_library','weekly_plan')),
   result_count integer CHECK (result_count BETWEEN 0 AND 20)
 );
+DO $$ BEGIN
+  IF EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='agent_reads'::regclass AND conname='agent_reads_tool_check') THEN
+    ALTER TABLE agent_reads DROP CONSTRAINT agent_reads_tool_check;
+    ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools CHECK(tool IN ('insights','search_library','weekly_plan','growth'));
+  END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS growth_feed (
+  owner boolean PRIMARY KEY REFERENCES instagram(one) ON DELETE CASCADE DEFAULT true,
+  trends text,
+  researched date,
+  traffic text,
+  refreshed timestamptz,
+  failed boolean NOT NULL DEFAULT false
+);
 CREATE TABLE IF NOT EXISTS account_history (
   observed_at timestamptz PRIMARY KEY,
   followers bigint
