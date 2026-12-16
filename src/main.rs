@@ -1,3 +1,4 @@
+mod analysis;
 mod archive;
 mod audit;
 mod data;
@@ -29,6 +30,7 @@ const EXAMPLE: &str = include_str!("../examples/insights.csv");
 
 #[derive(Debug)]
 enum Error {
+    TopicChanged,
     Invalid,
     Account,
     Database,
@@ -70,6 +72,10 @@ enum Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, msg) = match self {
+            Self::TopicChanged => (
+                StatusCode::CONFLICT,
+                "Publikacja lub temat uległy zmianie. Odśwież analizę.",
+            ),
             Self::Quota(_) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "Limit Meta. Sprawdź termin kolejnej próby w ustawieniach.",
@@ -268,8 +274,8 @@ impl App {
     async fn insert(tx: &tokio_postgres::Transaction<'_>, rows: &[Post]) -> Result<(), Error> {
         let insert = tx.prepare(
             "INSERT INTO snapshots(media_id,observed_at,published_at,format,title,reach,saves,shares,
-             follows,watch_ms,duration_s,caption_chars,boosted,audience,language,subject,hook)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT(media_id,observed_at) DO UPDATE SET
+             follows,watch_ms,duration_s,caption_chars,boosted,audience,language,subject,hook,views,likes,comments,avg_watch_ms,skip_pct)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) ON CONFLICT(media_id,observed_at) DO UPDATE SET
          published_at=excluded.published_at,format=excluded.format,title=excluded.title,
          reach=excluded.reach,saves=excluded.saves,shares=excluded.shares,
          follows=excluded.follows,
@@ -280,7 +286,12 @@ impl App {
          audience=excluded.audience,
          language=excluded.language,
          subject=excluded.subject,
-         hook=excluded.hook",
+         hook=excluded.hook,
+         views=excluded.views,
+         likes=excluded.likes,
+         comments=excluded.comments,
+         avg_watch_ms=excluded.avg_watch_ms,
+         skip_pct=excluded.skip_pct",
         ).await?;
         for p in rows {
             tx.execute(
@@ -303,6 +314,11 @@ impl App {
                     &p.language,
                     &p.subject,
                     &p.hook,
+                    &p.views,
+                    &p.likes,
+                    &p.comments,
+                    &p.avg_watch_ms,
+                    &p.skip_pct,
                 ],
             )
             .await?;
@@ -331,11 +347,20 @@ fn post_row(r: tokio_postgres::Row) -> Post {
         language: r.get("language"),
         subject: r.get("subject"),
         hook: r.get("hook"),
+        views: r.get("views"),
+        likes: r.get("likes"),
+        comments: r.get("comments"),
+        avg_watch_ms: r.get("avg_watch_ms"),
+        skip_pct: r.get("skip_pct"),
     }
 }
 
 async fn latest(app: &App) -> Result<Vec<Post>, Error> {
     let db = app.connect().await?;
+    latest_in(&db).await
+}
+
+async fn latest_in(db: &impl tokio_postgres::GenericClient) -> Result<Vec<Post>, Error> {
     let rows = db
         .query(
             "SELECT * FROM (SELECT DISTINCT ON(media_id) * FROM snapshots
@@ -460,6 +485,8 @@ async fn main() -> Result<()> {
         .route("/api/operations", get(ops::status))
         .layer(axum::Extension(archive.clone().map(Arc::new)))
         .route("/api/report", get(dashboard))
+        .route("/api/analysis", get(analysis::read))
+        .route("/api/topics", post(analysis::save))
         .route("/api/audit", get(audit::weekly))
         .route("/api/demo", get(demo))
         .route("/api/import", post(import))

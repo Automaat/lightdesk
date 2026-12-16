@@ -1,5 +1,6 @@
 use super::{App, Config, Error, curation, planner};
 use crate::data::{FormatStats, report};
+use crate::meta::demographics::Breakdown;
 use axum::{
     Extension,
     extract::{Path, State},
@@ -51,6 +52,9 @@ struct Recent {
     /// Number of recent posts to include, 1 to 20. Defaults to 5.
     #[schemars(range(min = 1, max = 20))]
     limit: Option<u8>,
+    /// Continue with next_offset. Zero starts at the most recent post.
+    #[schemars(range(min = 0, max = 1999))]
+    offset: Option<u16>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -58,6 +62,17 @@ struct Measurement {
     date: String,
     format: String,
     untrusted_title: String,
+    untrusted_topic: Option<String>,
+    observed_at: String,
+    views: Option<i64>,
+    likes: Option<i64>,
+    comments: Option<i64>,
+    /// Total watch time including replays, in milliseconds.
+    watch_ms: Option<i64>,
+    /// Meta's average per initial play, in milliseconds.
+    avg_watch_ms: Option<i64>,
+    /// Percent of initial views skipped in the first three seconds. Lower is better.
+    skip_pct: Option<f64>,
     reach: Option<i64>,
     saves: Option<i64>,
     shares: Option<i64>,
@@ -66,7 +81,36 @@ struct Measurement {
 }
 
 #[derive(Serialize, JsonSchema)]
+struct Audience {
+    observed_at: String,
+    followers: Option<i64>,
+    countries: Option<Breakdown>,
+    cities: Option<Breakdown>,
+}
+
+impl Audience {
+    fn from_row(row: tokio_postgres::Row) -> Self {
+        let places = |i: usize| {
+            let mut part: Breakdown =
+                serde_json::from_str(&row.get::<_, Option<String>>(i)?).ok()?;
+            for location in &mut part.top {
+                location.untrusted_location = label(&location.untrusted_location);
+            }
+            Some(part)
+        };
+        Self {
+            observed_at: row.get::<_, chrono::DateTime<chrono::Utc>>(0).to_rfc3339(),
+            followers: row.get(1),
+            countries: places(2),
+            cities: places(3),
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
 struct Insights {
+    audience: Option<Audience>,
+    next_offset: Option<usize>,
     formats: Vec<FormatStats>,
     recent: Vec<Measurement>,
     total: usize,
@@ -205,13 +249,46 @@ impl Agent {
 
     async fn recent(&self, args: Recent) -> Result<Insights, Error> {
         let n = limit(args.limit)?;
-        let data = report(crate::latest(&self.read).await?, false, false);
+        let offset = usize::from(args.offset.unwrap_or_default());
+        if offset >= 2000 {
+            return Err(Error::Invalid);
+        }
+        let mut db = self.read.connect().await?;
+        let tx = db
+            .build_transaction()
+            .read_only(true)
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .start()
+            .await?;
+        let data = report(crate::latest_in(&tx).await?, false, false);
+        let topics: std::collections::BTreeMap<String, String> = tx
+            .query("SELECT media_id,topic FROM post_topics", &[])
+            .await?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect();
+        let query = "SELECT observed_at,followers,countries::text,cities::text
+                     FROM account_history ORDER BY observed_at DESC LIMIT 1";
+        let audience = tx.query_opt(query, &[]).await?.map(Audience::from_row);
+        tx.commit().await?;
         let total = data.posts.len();
         let recent = data
             .posts
             .into_iter()
+            .skip(offset)
             .take(n)
             .map(|p| Measurement {
+                untrusted_topic: topics
+                    .get(&p.media_id)
+                    .or(p.subject.as_ref())
+                    .map(|s| label(s)),
+                observed_at: p.observed_at.to_rfc3339(),
+                views: p.views,
+                likes: p.likes,
+                comments: p.comments,
+                watch_ms: p.watch_ms,
+                avg_watch_ms: p.avg_watch_ms,
+                skip_pct: p.skip_pct,
                 date: p.published_at.date_naive().to_string(),
                 format: p.format,
                 untrusted_title: label(&p.title),
@@ -222,11 +299,24 @@ impl Agent {
                 boosted: p.boosted,
             })
             .collect();
-        Ok(Insights {
+        let mut out = Insights {
+            audience,
+            next_offset: None,
             formats: data.groups,
             recent,
             total,
-        })
+        };
+        loop {
+            let end = offset + out.recent.len();
+            out.next_offset = (end < total).then_some(end);
+            if serde_json::to_vec(&out).map_err(|_| Error::Invalid)?.len() <= MAX_BYTES {
+                return Ok(out);
+            }
+            if out.recent.len() <= 1 {
+                return Err(Error::Invalid);
+            }
+            out.recent.pop();
+        }
     }
 
     async fn search(&self, args: Search) -> Result<Library, Error> {
@@ -325,7 +415,7 @@ impl Agent {
 
 #[tool_router]
 impl Agent {
-    /// Latest local measurements and median saves plus shares per 1,000 reached by format. Missing metrics are null.
+    /// Instagram measurements, reel skips and watch times, follower geography and median saves plus shares per 1,000 reached by format. Follow next_offset for history. Missing metrics are null.
     #[tool(annotations(
         read_only_hint = true,
         destructive_hint = false,

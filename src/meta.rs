@@ -1,4 +1,5 @@
 pub(crate) mod delivery;
+pub(crate) mod demographics;
 pub(crate) mod publish;
 use crate::{Error, data::Post};
 use anyhow::{Result, ensure};
@@ -41,13 +42,16 @@ fn parse_time(time: &str) -> Result<DateTime<Utc>, Error> {
 }
 
 pub async fn response(req: reqwest::RequestBuilder) -> Result<Value, Error> {
-    graph_response(req, false).await
+    graph_response(req, Endpoint::Standard).await
 }
 
-async fn graph_response(
-    req: reqwest::RequestBuilder,
-    media_insights: bool,
-) -> Result<Value, Error> {
+enum Endpoint {
+    Standard,
+    MediaInsights,
+    Demographics,
+}
+
+async fn graph_response(req: reqwest::RequestBuilder, endpoint: Endpoint) -> Result<Value, Error> {
     let res = req.send().await.map_err(|_| Error::Temporary)?;
     let status = res.status();
     let wait = res
@@ -60,6 +64,11 @@ async fn graph_response(
     if status == 429 || matches!(code, Some(4 | 17 | 32 | 613 | 80001 | 80002 | 80006)) {
         return Err(Error::Quota(wait.unwrap_or(3600).clamp(60, 604800)));
     }
+    // A missing breakdown grant must not revoke an otherwise working login.
+    if matches!(endpoint, Endpoint::Demographics) && matches!(code, Some(10 | 200)) && status != 401
+    {
+        return Err(Error::Meta);
+    }
     if status == 401 || status == 403 || matches!(code, Some(10 | 190 | 200)) {
         return Err(Error::Access);
     }
@@ -67,7 +76,7 @@ async fn graph_response(
         return Err(Error::Temporary);
     }
     // Meta cannot measure posts published before professional account conversion.
-    if media_insights
+    if matches!(endpoint, Endpoint::MediaInsights)
         && status == 400
         && code == Some(100)
         && v["error"]["error_subcode"].as_i64() == Some(2108006)
@@ -223,13 +232,43 @@ impl Meta {
                 .get(format!("{}/{object}/{edge}", self.host))
                 .query(params)
                 .bearer_auth(&self.token),
-            edge == "insights" && object != self.account,
+            if edge == "insights" && object != self.account {
+                Endpoint::MediaInsights
+            } else if params.contains(&("metric", "follower_demographics")) {
+                Endpoint::Demographics
+            } else {
+                Endpoint::Standard
+            },
         )
         .await?;
         if !value["data"].is_array() || !value["error"].is_null() {
             return Err(Error::Meta);
         }
         Ok(value)
+    }
+
+    async fn post_metrics(&self, media_id: &str, product: Option<&str>) -> Result<Value, Error> {
+        let options: &[&str] = match product {
+            Some("REELS") => &[
+                "reach,saved,shares,views,ig_reels_video_view_total_time,ig_reels_avg_watch_time,reels_skip_rate",
+                "reach,saved,shares,views,ig_reels_video_view_total_time,ig_reels_avg_watch_time",
+                "reach,saved,shares,ig_reels_video_view_total_time",
+            ],
+            Some("FEED") => &[
+                "reach,saved,shares,views,follows",
+                "reach,saved,shares,follows",
+                "reach,saved,shares,views",
+            ],
+            _ => &["reach,saved,shares,views"],
+        };
+        for metrics in options {
+            match self.get(media_id, "insights", &[("metric", metrics)]).await {
+                Err(Error::Meta) => continue,
+                result => return result,
+            }
+        }
+        self.get(media_id, "insights", &[("metric", "reach,saved,shares")])
+            .await
     }
 
     pub async fn fetch(
@@ -243,7 +282,7 @@ impl Meta {
             let mut query = vec![
                 (
                     "fields",
-                    "id,caption,media_type,media_product_type,timestamp",
+                    "id,caption,media_type,media_product_type,timestamp,like_count,comments_count",
                 ),
                 ("limit", "10"),
             ];
@@ -280,24 +319,18 @@ impl Meta {
                 } else {
                     caption.chars().take(120).collect()
                 };
-                let base = "reach,saved,shares";
-                let metrics = match item["media_product_type"].as_str() {
-                    Some("REELS") => "reach,saved,shares,ig_reels_video_view_total_time",
-                    Some("FEED") => "reach,saved,shares,follows",
-                    _ => base,
-                };
-                let stats = match self.get(media_id, "insights", &[("metric", metrics)]).await {
-                    Err(Error::Meta) if metrics != base => {
-                        self.get(media_id, "insights", &[("metric", base)]).await?
-                    }
-                    response => response?,
-                };
+                let stats = self
+                    .post_metrics(media_id, item["media_product_type"].as_str())
+                    .await?;
                 let data = stats["data"].as_array().ok_or(Error::Meta)?;
-                let metric = |key: &str| {
+                let value = |key: &str| {
                     data.iter()
                         .find(|m| m["name"] == key)
-                        .and_then(|m| m["values"][0]["value"].as_i64())
+                        .map(|m| &m["values"][0]["value"])
                 };
+                let metric = |key: &str| value(key).and_then(Value::as_i64);
+                let optional =
+                    |v: &Value| v.as_i64().filter(|n| (0..=1_000_000_000_000).contains(n));
                 rows.push(Post {
                     account_id: self.account.clone(),
                     media_id: media_id.into(),
@@ -309,6 +342,13 @@ impl Meta {
                     saves: metric("saved"),
                     shares: metric("shares"),
                     follows: metric("follows"),
+                    views: value("views").and_then(optional),
+                    likes: optional(&item["like_count"]),
+                    comments: optional(&item["comments_count"]),
+                    avg_watch_ms: value("ig_reels_avg_watch_time").and_then(optional),
+                    skip_pct: value("reels_skip_rate")
+                        .and_then(Value::as_f64)
+                        .filter(|n| (0.0..=100.0).contains(n)),
                     watch_ms: metric("ig_reels_video_view_total_time"),
                     caption_chars: item["caption"].as_str().map(|s| s.chars().count() as i64),
                     duration_s: None,
@@ -502,7 +542,7 @@ mod tests {
             if q.get("after").map(String::as_str)==Some("tail"){
                 Json(json!({"data":[{"id":"12","media_type":"CAROUSEL_ALBUM","media_product_type":"FEED","timestamp":"2025-01-03T11:00:00Z"}]}))
             }else{
-                Json(json!({"data":[{"id":"11","media_type":"VIDEO","media_product_type":"REELS","timestamp":"2025-01-02T11:00:00+0000","caption":"Sea\nBirds"}],
+                Json(json!({"data":[{"id":"11","media_type":"VIDEO","media_product_type":"REELS","timestamp":"2025-01-02T11:00:00+0000","caption":"Sea\nBirds","like_count":0,"comments_count":7}],
                     "paging":{"next":"https://example.invalid","cursors":{"after":"tail"}}}))
             }
         })).route("/{id}/insights",get(|Query(q):Query<HashMap<String,String>>|async move{
@@ -511,6 +551,11 @@ mod tests {
                 return Json(json!({"error":{"code":100}}))
             }
             let mut rows=vec![json!({"name":"reach","values":[{"value":100}]}),json!({"name":"saved","values":[{"value":0}]})];
+            if metric.contains("reels_skip_rate"){
+                rows.push(json!({"name":"reels_skip_rate","values":[{"value":43.25}]}));
+                rows.push(json!({"name":"ig_reels_avg_watch_time","values":[{"value":8250}]}));
+                rows.push(json!({"name":"views","values":[{"value":410}]}));
+            }
             if metric.contains("ig_reels_video_view_total_time"){
                 rows.push(json!({"name":"ig_reels_video_view_total_time","values":[{"value":92000}]}));
             }
@@ -536,6 +581,11 @@ mod tests {
         assert_eq!(rows[1].follows, None);
         assert_eq!(rows[1].reach, Some(100));
         assert_eq!(rows[0].watch_ms, Some(92000));
+        assert_eq!(rows[0].skip_pct, Some(43.25));
+        assert_eq!(rows[0].views, Some(410));
+        assert_eq!(rows[0].avg_watch_ms, Some(8250));
+        assert_eq!(rows[0].likes, Some(0));
+        assert_eq!(rows[0].comments, Some(7));
         assert_eq!(rows[0].caption_chars, Some(9));
         assert_eq!(rows[0].saves, Some(0));
         assert!(m.get("../", "insights", &[]).await.is_err());

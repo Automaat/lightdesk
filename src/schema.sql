@@ -2,6 +2,11 @@ CREATE TABLE IF NOT EXISTS profile (
   one boolean PRIMARY KEY DEFAULT true CHECK (one),
   account_id text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS post_topics (
+  owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
+  media_id text PRIMARY KEY,
+  topic text NOT NULL CHECK (char_length(topic) BETWEEN 1 AND 80)
+);
 CREATE TABLE IF NOT EXISTS snapshots (
   media_id text NOT NULL,
   observed_at timestamptz NOT NULL,
@@ -54,7 +59,16 @@ CREATE TABLE IF NOT EXISTS daily_reach (
   reach bigint NOT NULL
 );
 
+ALTER TABLE instagram ADD COLUMN IF NOT EXISTS extended_insights boolean NOT NULL DEFAULT false;
+ALTER TABLE account_history
+  ADD COLUMN IF NOT EXISTS countries jsonb,
+  ADD COLUMN IF NOT EXISTS cities jsonb;
 ALTER TABLE snapshots
+  ADD COLUMN IF NOT EXISTS views bigint,
+  ADD COLUMN IF NOT EXISTS likes bigint,
+  ADD COLUMN IF NOT EXISTS comments bigint,
+  ADD COLUMN IF NOT EXISTS avg_watch_ms bigint,
+  ADD COLUMN IF NOT EXISTS skip_pct double precision CHECK (skip_pct BETWEEN 0 AND 100),
   ADD COLUMN IF NOT EXISTS follows bigint,
   ADD COLUMN IF NOT EXISTS watch_ms bigint,
   ADD COLUMN IF NOT EXISTS duration_s bigint,
