@@ -51,6 +51,7 @@ pub struct Brief {
     pub trends: Vec<Trend>,
     researched: Option<String>,
     traffic: Option<Traffic>,
+    campaigns_28d: Vec<crate::traffic::Campaign>,
     refreshed: Option<String>,
     traffic_failed: bool,
     enquiries_28d: i64,
@@ -206,6 +207,15 @@ pub async fn brief(app: &App) -> Result<Brief, Error> {
         (SELECT count(*) FROM portfolio_events WHERE kind='order' AND day BETWEEN $1::date-27 AND $1),
         (SELECT (max(observed_at) AT TIME ZONE 'UTC')::date FROM account_history)
         FROM instagram LEFT JOIN growth_feed ON owner=one",&[&today]).await?;
+    let mut campaigns_28d: Vec<_> = crate::traffic::campaigns(&tx, row.get(2))
+        .await?
+        .into_values()
+        .collect();
+    let rank = |c: &crate::traffic::Campaign| {
+        (c.orders, c.qualified, c.enquiries, c.email_clicks, c.views)
+    };
+    campaigns_28d.sort_by(|a, b| rank(b).cmp(&rank(a)).then_with(|| a.slug.cmp(&b.slug)));
+    campaigns_28d.truncate(5);
     tx.commit().await?;
     let followers = row.get::<_, Option<i64>>(5);
     let old = row.get::<_, Option<i64>>(6);
@@ -230,6 +240,7 @@ pub async fn brief(app: &App) -> Result<Brief, Error> {
         change_7d,
         trends,
         researched: researched.map(|d| d.to_string()),
+        campaigns_28d,
         traffic: row
             .get::<_, Option<String>>(2)
             .map(|s| serde_json::from_str(&s))

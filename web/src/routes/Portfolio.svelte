@@ -27,11 +27,21 @@
     post: string | null;
     minutes: number | null;
     cost_gr: number;
+    last_28d: null | {
+      views: number;
+      email_clicks: number;
+      enquiries: number;
+      qualified: number;
+      orders: number;
+    };
     results: Stats;
     hourly_gr: number | null;
   };
   type Result = {
     campaigns: Campaign[];
+    refreshed: string | null;
+    traffic_failed: boolean;
+    campaigns_partial: boolean | null;
     destinations: {
       key: string;
       url: string;
@@ -165,6 +175,16 @@
       }
     });
   });
+  async function addEnquiry(c: Campaign) {
+    if (!intake || busy || preview) return;
+    tag = c.tag;
+    day = new Date().toISOString().slice(0, 10);
+    eventKind = "enquiry";
+    qualified = false;
+    intake.open = true;
+    await tick();
+    intake.scrollIntoView({ block: "start" });
+  }
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -448,7 +468,7 @@
                 >Źródło<select bind:value={tag}
                   ><option value="">Nieznane</option
                   >{#each data.campaigns as c}<option value={c.tag}
-                      >{c.slug}</option
+                      >{c.slug} · IG-{c.tag.slice(0, 10)}</option
                     >{/each}</select
                 ></label
               >
@@ -554,11 +574,25 @@
           >{/if}
       </div>
     </details>
+    {#if data.campaigns.length}
+      <p class="foot">
+        {#if data.refreshed}Odczyt portfolio {new Date(
+            data.refreshed,
+          ).toLocaleString("pl-PL")}.{/if}
+        {#if data.traffic_failed}Ostatnie odświeżenie nie powiodło się.{/if}
+        {#if data.campaigns_partial}Limit kodów został osiągnięty. Dane kampanii
+          są częściowe.{/if}
+        Dopasuj kod IG z tematu odebranego e-maila. Jeśli źródło jest niepewne, zapisz
+        zapytanie bez przypisania.
+      </p>
+    {/if}
     {#each data.campaigns as c (c.tag)}
       <article>
         <small
           >{c.destination} · {c.created.slice(0, 10)}{c.post
-            ? " · Post #" + c.post
+            ? " · " +
+              (posts.find((p) => p.media_id === c.post)?.title ||
+                "Post #" + c.post)
             : ""}</small
         >
         <div class="line top">
@@ -582,6 +616,25 @@
               : "Kopiuj link"}</button
           >
         </div>
+        {#if c.last_28d}
+          <p>
+            <strong>28 dni</strong> · Odsłony {c.last_28d.views} · Kliknięcia e-mail
+            {c.last_28d.email_clicks} · Zapytania {c.last_28d.enquiries} · Zakwalifikowane
+            {c.last_28d.qualified} · Zamówienia {c.last_28d.orders}
+          </p>
+        {:else}
+          <p class="foot">
+            Brak pomiaru dla tego linku. Odśwież ruch w Przeglądzie po
+            utworzeniu kampanii na mierzonej stronie.
+          </p>
+        {/if}
+        <div class="line">
+          <strong>IG-{c.tag.slice(0, 10)}</strong>
+          <button disabled={busy || !!preview} onclick={() => addEnquiry(c)}
+            >Dodaj odebrane zapytanie</button
+          >
+        </div>
+        <small>Od początku kampanii</small>
         {@render metrics(c.results)}
         {#if edit?.tag === c.tag}
           <form
