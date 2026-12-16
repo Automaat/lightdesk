@@ -384,7 +384,8 @@ async fn clear(app: &App, erase: bool) -> Result<(), Error> {
             DELETE FROM account_history;DELETE FROM instagram;INSERT INTO instagram(disabled) VALUES(true);").await?;
     } else {
         tx.batch_execute(
-            "UPDATE publication_jobs SET phase='cancelled' WHERE phase IN ('queued','processing');
+            "DELETE FROM content_covers;
+            UPDATE publication_jobs SET phase='cancelled' WHERE phase IN ('queued','processing');
             UPDATE publication_jobs SET phase='uncertain' WHERE phase='sending';",
         )
         .await?;

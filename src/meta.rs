@@ -247,6 +247,18 @@ impl Meta {
         Ok(value)
     }
 
+    pub(crate) async fn recent_covers(&self) -> Result<Value, Error> {
+        self.get(
+            &self.account,
+            "media",
+            &[
+                ("fields", "id,media_type,media_url,thumbnail_url"),
+                ("limit", "18"),
+            ],
+        )
+        .await
+    }
+
     async fn post_metrics(&self, media_id: &str, product: Option<&str>) -> Result<Value, Error> {
         let options: &[&str] = match product {
             Some("REELS") => &[

@@ -10,6 +10,7 @@
   import Analysis from "./Analysis.svelte";
   import Weekly from "./Weekly.svelte";
   import Archive from "./Archive.svelte";
+  import Content from "./Content.svelte";
   import Planner from "./Planner.svelte";
   import Interest from "./Interest.svelte";
   import Partners from "./Partners.svelte";
@@ -32,7 +33,8 @@
     weekly: ["Instagram / Analityka", "Raport tygodniowy"],
     tests: ["Instagram / Analityka", "Eksperymenty"],
     archive: ["Cinebase / Materiały", "Archiwum"],
-    plan: ["Instagram / Redakcja", "Plan tygodnia"],
+    content: ["Instagram / Redakcja", "Kalendarz treści"],
+    plan: ["Cinebase / Redakcja", "Plan tygodnia"],
     inbox: ["Instagram / Kontakt", "Skrzynka"],
     portfolio: ["Portfolio / Sprzedaż", "Kampanie i wyniki"],
   };
@@ -115,7 +117,7 @@
     if (
       action === "erase" &&
       !confirm(
-        "Usunąć całą lokalną historię, dane portfolio, współprac i sprzedaży, skrzynkę, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+        "Usunąć całą lokalną historię, dane portfolio, współprac i sprzedaży, skrzynkę, kalendarz i szkice, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
       )
     )
       return;
@@ -293,7 +295,7 @@
         {view === "portfolio" ? sections[portfolio] : headings[view][1]}
       </h1>
     </div>
-    {#if view !== "plan" && view !== "inbox" && view !== "portfolio"}<div
+    {#if view !== "content" && view !== "plan" && view !== "inbox" && view !== "portfolio"}<div
         class="buttons"
       >
         {#if account?.connected}<button
@@ -409,7 +411,7 @@
         </div>
       </details>
     {/if}
-    {#if report.sample && !["archive", "plan", "inbox", "portfolio"].includes(view)}
+    {#if report.sample && !["archive", "content", "plan", "inbox", "portfolio"].includes(view)}
       <div class="banner">
         <span
           ><strong>Tryb demonstracyjny.</strong> To przykładowe publikacje. Zaimportuj
@@ -421,6 +423,10 @@
       <button
         aria-pressed={view === "overview"}
         onclick={() => (view = "overview")}>Przegląd</button
+      >
+      <button
+        aria-pressed={view === "content"}
+        onclick={() => (view = "content")}>Redakcja</button
       >
       <button aria-pressed={view === "weekly"} onclick={() => (view = "weekly")}
         >Raport tygodniowy</button
@@ -436,7 +442,7 @@
         }}>Archiwum</button
       >
       <button aria-pressed={view === "plan"} onclick={() => (view = "plan")}
-        >Plan tygodnia</button
+        >Plan z archiwum</button
       >
       <button aria-pressed={view === "inbox"} onclick={() => (view = "inbox")}
         >Skrzynka{#if urgent}
@@ -489,6 +495,10 @@
       />
     {:else if view === "archive"}
       <Archive posts={report.sample ? [] : items} {inspect} />
+    {:else if view === "content"}
+      {#key account?.connected}<Content
+          connected={!!account?.connected}
+        />{/key}
     {:else if view === "plan"}
       <Planner
         bind:week={planWeek}

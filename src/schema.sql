@@ -373,3 +373,24 @@ CREATE OR REPLACE VIEW edition_sources AS
     JOIN portfolio_destinations d ON d.key=l.target
     WHERE a.kind='lightroom' AND a.present AND a.rights='allowed'
         AND NOT s.offline AND l.kind='portfolio' AND l.state='confirmed';
+
+CREATE TABLE IF NOT EXISTS content_drafts (
+    owner boolean NOT NULL DEFAULT true REFERENCES instagram(one) ON DELETE CASCADE,
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    revision bigint NOT NULL DEFAULT 1,
+    day date NOT NULL,
+    slot text NOT NULL,
+    kind text NOT NULL CHECK(kind IN ('image','reel','carousel','story')),
+    title text NOT NULL,
+    caption text NOT NULL,
+    source text,
+    stage text NOT NULL CHECK(stage IN ('draft','ready','done')),
+    cover bytea,
+    UNIQUE (day, slot)
+);
+CREATE TABLE IF NOT EXISTS content_covers (
+    owner boolean NOT NULL DEFAULT true REFERENCES instagram(one) ON DELETE CASCADE,
+    media_id text PRIMARY KEY,
+    fetched timestamptz NOT NULL DEFAULT now(),
+    preview bytea NOT NULL
+);
