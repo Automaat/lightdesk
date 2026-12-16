@@ -368,6 +368,21 @@ The server encrypts the long-lived token with AES-256-GCM and binds it to the ac
 
 As an alternative, store the numeric Instagram user ID in `~/.config/lightdesk/instagram.id` and a user access token alone in `~/.config/lightdesk/instagram.token`. Set both to mode 600. The environment pair `LIGHTDESK_IG_ID` and `LIGHTDESK_IG_TOKEN_FILE` overrides those files. Restart after changing them. Rotation of manually supplied tokens is your responsibility. A stored login takes precedence.
 
+### Unified Login for read-only analytics
+
+For Meta apps using Unified Login, select only the Instagram account and grant
+`instagram_basic` and `instagram_manage_insights`. Store the numeric Instagram
+account ID in `~/.config/lightdesk/instagram.id` and its system-user token in
+`~/.config/lightdesk/instagram-unified.token`. Keep the directory at mode 700
+and both files at mode 600. Restart Lightdesk and use **Pobierz z Meta**.
+Replace the token before it expires and restart again.
+
+Use only one manual token file. Unified Login reads the configured account
+directly through `graph.facebook.com` and blocks publishing. The legacy
+environment pair above still selects Instagram Login and overrides both file
+options. Stored OAuth credentials take precedence. Tokens are never retried
+against another host.
+
 ### Measurements and controls
 
 - The worker checks for due work once per minute while the server is running. It resumes overdue jobs after a restart. Successful recent syncs move the next scheduled measurement forward by one day. Manual imports, sync and account changes share one lock.

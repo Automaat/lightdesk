@@ -1,5 +1,5 @@
 //! Instagram Login publishing. Only the durable worker may call publish().
-use super::{Error, Meta, id, response};
+use super::{Error, Login, Meta, id, response};
 use serde_json::{Value, json};
 
 #[derive(PartialEq, Debug)]
@@ -20,6 +20,9 @@ fn object_id(json: &Value) -> Result<String, Error> {
 
 impl Meta {
     pub(crate) async fn preflight(&self, account: &str, story: bool) -> Result<(), Error> {
+        if self.login == Login::Unified {
+            return Err(Error::Access);
+        }
         if self.account != account || !id(account) {
             return Err(Error::Account);
         }
@@ -60,6 +63,9 @@ impl Meta {
     }
 
     async fn create(&self, edge: &str, body: Value) -> Result<String, Error> {
+        if self.login == Login::Unified {
+            return Err(Error::Access);
+        }
         if !id(&self.account) {
             return Err(Error::Account);
         }

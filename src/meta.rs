@@ -5,10 +5,17 @@ use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
 use reqwest::{Client, redirect::Policy};
 use serde_json::Value;
-use std::{env, fs, time::Duration};
+use std::{env, fs, path::Path, time::Duration};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Login {
+    Instagram,
+    Unified,
+}
 
 #[derive(Clone)]
 pub struct Meta {
+    login: Login,
     host: String,
     pub account: String,
     pub token: String,
@@ -62,38 +69,52 @@ impl Meta {
     pub fn from_env() -> Result<Option<Self>> {
         let account = env::var("LIGHTDESK_IG_ID").ok();
         let file = env::var_os("LIGHTDESK_IG_TOKEN_FILE");
-        let (account, path) = match (account, file) {
+        match (account, file) {
             (None, None) => {
                 let Some(dir) = crate::config_dir() else {
                     return Ok(None);
                 };
-                let path = dir.join("instagram.token");
-                if !path.try_exists()? {
-                    return Ok(None);
-                }
-                let account = fs::read_to_string(dir.join("instagram.id"))?;
-                (account.trim().to_owned(), path.into_os_string())
+                Self::from_dir(&dir)
             }
-            (Some(account), Some(path)) => (account, path),
+            (Some(account), Some(path)) => {
+                Self::manual(account, Path::new(&path), Login::Instagram).map(Some)
+            }
             _ => anyhow::bail!("set both LIGHTDESK_IG_ID and LIGHTDESK_IG_TOKEN_FILE"),
+        }
+    }
+
+    fn from_dir(dir: &Path) -> Result<Option<Self>> {
+        let legacy = dir.join("instagram.token");
+        let unified = dir.join("instagram-unified.token");
+        let (path, login) = match (legacy.try_exists()?, unified.try_exists()?) {
+            (false, false) => return Ok(None),
+            (true, false) => (legacy, Login::Instagram),
+            (false, true) => (unified, Login::Unified),
+            (true, true) => anyhow::bail!("configure only one manual Instagram token"),
         };
-        let token = crate::oauth::private_file(std::path::Path::new(&path))?
-            .trim()
-            .to_owned();
+        let account = fs::read_to_string(dir.join("instagram.id"))?;
+        Self::manual(account.trim().to_owned(), &path, login).map(Some)
+    }
+
+    fn manual(account: String, path: &Path, login: Login) -> Result<Self> {
+        let token = crate::oauth::private_file(path)?.trim().to_owned();
         ensure!(
             id(&account) && !token.is_empty() && !token.contains(char::is_whitespace),
             "invalid Meta configuration"
         );
-        Ok(Some(Self::new(
-            account,
-            token,
-            "https://graph.instagram.com",
-            client()?,
-        )))
+        let graph = match login {
+            Login::Instagram => "https://graph.instagram.com",
+            Login::Unified => "https://graph.facebook.com",
+        };
+        Ok(Self {
+            login,
+            ..Self::new(account, token, graph, client()?)
+        })
     }
 
     pub fn new(account: String, token: String, graph: &str, client: Client) -> Self {
         Self {
+            login: Login::Instagram,
             account,
             token,
             host: format!("{graph}/v27.0"),
@@ -102,17 +123,24 @@ impl Meta {
     }
 
     pub async fn identity(&mut self) -> Result<Option<i64>, Error> {
+        let (object, key_field, fields) = match self.login {
+            Login::Instagram => ("me", "user_id", "user_id,followers_count"),
+            Login::Unified if id(&self.account) => {
+                (self.account.as_str(), "id", "id,followers_count")
+            }
+            Login::Unified => return Err(Error::Account),
+        };
         let v = response(
             self.client
-                .get(format!("{}/me", self.host))
-                .query(&[("fields", "user_id,followers_count")])
+                .get(format!("{}/{object}", self.host))
+                .query(&[("fields", fields)])
                 .bearer_auth(&self.token),
         )
         .await?;
-        let key = v["user_id"]
+        let key = v[key_field]
             .as_str()
             .map(str::to_owned)
-            .or_else(|| v["user_id"].as_u64().map(|id| id.to_string()))
+            .or_else(|| v[key_field].as_u64().map(|id| id.to_string()))
             .filter(|s| id(s))
             .ok_or(Error::Meta)?;
         if !self.account.is_empty() && key != self.account {
@@ -307,6 +335,67 @@ mod tests {
     use std::collections::HashMap;
 
     #[tokio::test]
+    async fn unified_login_reads_only_the_configured_instagram_account() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("instagram-unified.token");
+        assert!(Meta::from_dir(root).unwrap().is_none());
+        fs::write(&file, "example\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(root.join("instagram.id"), "42\n").unwrap();
+        assert!(Meta::from_dir(root).is_err());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(root.join("instagram.id"), "../me").unwrap();
+        assert!(Meta::from_dir(root).is_err());
+        fs::write(root.join("instagram.id"), "42\n").unwrap();
+        let mut m = Meta::from_dir(root).unwrap().unwrap();
+        assert_eq!(m.host, "https://graph.facebook.com/v27.0");
+        let legacy = root.join("instagram.token");
+        fs::hard_link(&file, &legacy).unwrap();
+        assert!(Meta::from_dir(root).is_err());
+        fs::remove_file(file).unwrap();
+        let mut old = Meta::from_dir(root).unwrap().unwrap();
+        assert_eq!(old.host, "https://graph.instagram.com/v27.0");
+
+        let routes = Router::new()
+            .route(
+                "/42",
+                get(
+                    |h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
+                        assert_eq!(h["authorization"], "Bearer example");
+                        assert_eq!(q.len(), 1);
+                        assert_eq!(q["fields"], "id,followers_count");
+                        Json(json!({"id":"42","followers_count":17}))
+                    },
+                ),
+            )
+            .route(
+                "/43",
+                get(|| async { Json(json!({"id":"42","user_id":"43"})) }),
+            )
+            .route(
+                "/me",
+                get(|| async { Json(json!({"user_id":42,"id":"99"})) }),
+            )
+            .route("/42/insights", get(|| async { Json(json!({"data":[]})) }))
+            .route("/42/media", get(|| async { Json(json!({"data":[]})) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        m.host = format!("http://{}", listener.local_addr().unwrap());
+        old.host.clone_from(&m.host);
+        let task = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        assert_eq!(old.identity().await.unwrap(), None);
+        assert_eq!(m.identity().await.unwrap(), Some(17));
+        m.check_access().await.unwrap();
+        assert!(matches!(m.preflight("42", false).await, Err(Error::Access)));
+        assert!(matches!(m.publish("17").await, Err(Error::Access)));
+        m.account = "43".into();
+        assert!(matches!(m.identity().await, Err(Error::Account)));
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn reads_two_pages_and_preserves_absent_metrics() {
         let routes=Router::new().route("/42/media",get(|h:HeaderMap,Query(q):Query<HashMap<String,String>>|async move{
             assert_eq!(h["authorization"],"Bearer example");
@@ -332,6 +421,7 @@ mod tests {
         let host = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
         let m = Meta {
+            login: Login::Instagram,
             client: Client::new(),
             host,
             account: "42".into(),
