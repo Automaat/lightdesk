@@ -1,6 +1,7 @@
 mod analysis;
 mod archive;
 mod audit;
+mod content;
 mod data;
 mod experiments;
 mod growth;
@@ -32,6 +33,8 @@ const EXAMPLE: &str = include_str!("../examples/insights.csv");
 
 #[derive(Debug)]
 enum Error {
+    Content,
+    ContentChanged,
     TopicChanged,
     Invalid,
     Account,
@@ -74,6 +77,14 @@ enum Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, msg) = match self {
+            Self::Content => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź szkic, datę, źródło i format okładki. Limit kalendarza to 365 wpisów.",
+            ),
+            Self::ContentChanged => (
+                StatusCode::CONFLICT,
+                "Termin jest zajęty lub szkic się zmienił. Odśwież kalendarz i sprawdź wpisy.",
+            ),
             Self::TopicChanged => (
                 StatusCode::CONFLICT,
                 "Publikacja lub temat uległy zmianie. Odśwież analizę.",
@@ -495,6 +506,7 @@ async fn main() -> Result<()> {
         .route("/api/audit", get(audit::weekly))
         .route("/api/demo", get(demo))
         .route("/api/import", post(import))
+        .merge(content::routes())
         .merge(experiments::routes())
         .merge(inbox::routes())
         .merge(sync::routes())

@@ -27,7 +27,7 @@ run = ["npm run build --prefix web", "cargo run --locked --release"]
 [tasks.ci]
 run = [
   "actionlint",
-  "node --test integrations/portfolio.test.mjs",
+  "node --test integrations/portfolio.test.mjs integrations/content.test.mjs",
   "cargo fmt --all -- --check",
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo test --locked",
