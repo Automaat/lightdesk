@@ -1,3 +1,4 @@
+mod analysis;
 mod archive;
 mod audit;
 mod data;
@@ -29,6 +30,7 @@ const EXAMPLE: &str = include_str!("../examples/insights.csv");
 
 #[derive(Debug)]
 enum Error {
+    TopicChanged,
     Invalid,
     Account,
     Database,
@@ -70,6 +72,10 @@ enum Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, msg) = match self {
+            Self::TopicChanged => (
+                StatusCode::CONFLICT,
+                "Publikacja lub temat uległy zmianie. Odśwież analizę.",
+            ),
             Self::Quota(_) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "Limit Meta. Sprawdź termin kolejnej próby w ustawieniach.",
@@ -336,6 +342,10 @@ fn post_row(r: tokio_postgres::Row) -> Post {
 
 async fn latest(app: &App) -> Result<Vec<Post>, Error> {
     let db = app.connect().await?;
+    latest_in(&db).await
+}
+
+async fn latest_in(db: &impl tokio_postgres::GenericClient) -> Result<Vec<Post>, Error> {
     let rows = db
         .query(
             "SELECT * FROM (SELECT DISTINCT ON(media_id) * FROM snapshots
@@ -460,6 +470,8 @@ async fn main() -> Result<()> {
         .route("/api/operations", get(ops::status))
         .layer(axum::Extension(archive.clone().map(Arc::new)))
         .route("/api/report", get(dashboard))
+        .route("/api/analysis", get(analysis::read))
+        .route("/api/topics", post(analysis::save))
         .route("/api/audit", get(audit::weekly))
         .route("/api/demo", get(demo))
         .route("/api/import", post(import))

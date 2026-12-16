@@ -2,6 +2,11 @@ CREATE TABLE IF NOT EXISTS profile (
   one boolean PRIMARY KEY DEFAULT true CHECK (one),
   account_id text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS post_topics (
+  owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
+  media_id text PRIMARY KEY,
+  topic text NOT NULL CHECK (char_length(topic) BETWEEN 1 AND 80)
+);
 CREATE TABLE IF NOT EXISTS snapshots (
   media_id text NOT NULL,
   observed_at timestamptz NOT NULL,

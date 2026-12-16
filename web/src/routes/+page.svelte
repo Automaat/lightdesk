@@ -6,6 +6,7 @@
   import Portfolio from "./Portfolio.svelte";
   import Inbox from "./Inbox.svelte";
   import Experiments from "./Experiments.svelte";
+  import Analysis from "./Analysis.svelte";
   import Weekly from "./Weekly.svelte";
   import Archive from "./Archive.svelte";
   import Planner from "./Planner.svelte";
@@ -58,6 +59,7 @@
     reach: number | null;
     saves: number | null;
     shares: number | null;
+    follows: number | null;
     boosted: boolean | null;
   };
   type Group = {
@@ -154,18 +156,6 @@
       busy = false;
     }
   }
-  const names: Record<string, string> = {
-    image: "Zdjęcia",
-    carousel: "Karuzele",
-    reel: "Rolki",
-    video: "Filmy",
-  };
-  const singular: Record<string, string> = {
-    image: "Zdjęcie",
-    carousel: "Karuzela",
-    reel: "Rolka",
-    video: "Film",
-  };
   const nf = new Intl.NumberFormat("pl-PL", { maximumFractionDigits: 1 });
   const format = (v: number | null) => (v === null ? "—" : nf.format(v));
   const day = (d: string) =>
@@ -178,11 +168,8 @@
     busy = $state(false),
     error = $state(""),
     message = $state(""),
-    filter = $state(""),
     input = $state<HTMLInputElement>();
-  let items = $derived(report?.posts ?? []),
-    groups = $derived(report?.groups ?? []);
-  let selected = $derived(items.filter((p) => !filter || p.format === filter));
+  let items = $derived(report?.posts ?? []);
   let latest = $derived(
     items.length
       ? new Date(
@@ -229,7 +216,6 @@
         if (!demo.ok) throw Error("Nie udało się pobrać przykładu.");
         report = await demo.json();
       } else report = data;
-      if (!background) filter = "";
       if (body !== undefined)
         message =
           path === "sync" || path === "backfill"
@@ -521,91 +507,18 @@
       {/key}
     {:else if items.length}
       <section class="summary" aria-label="Podsumowanie">
-        <div><small>Publikacje</small><b>{format(items.length)}</b></div>
+        <div><small>Publikacje ogółem</small><b>{format(items.length)}</b></div>
         <div><small>Zapisania</small><b>{format(sum("saves"))}</b></div>
         <div><small>Udostępnienia</small><b>{format(sum("shares"))}</b></div>
         <div><small>Ostatni pomiar</small><b>{day(latest)}</b></div>
       </section>
-      <div class="cards">
-        <section class="chart">
-          <h2>Jak wypadają formaty?</h2>
-          <p>Mediana zapisów i udostępnień łącznie na 1000 odbiorców posta.</p>
-          {#each groups as g}
-            <button
-              class="row"
-              aria-pressed={filter === g.format}
-              onclick={() => (filter = filter === g.format ? "" : g.format)}
-            >
-              <span>{names[g.format]} <em>{g.measured}/{g.count}</em></span>
-              <span class="track"
-                ><span
-                  style:width={((g.rate ?? 0) /
-                    Math.max(1, groups[0].rate ?? 0)) *
-                    100 +
-                    "%"}
-                ></span></span
-              >
-              <strong>{format(g.rate)}</strong>
-            </button>
-          {/each}
-          <p class="foot">
-            Użyte pomiary / wszystkie posty. Wybierz format, by zawęzić listę.
-          </p>
-        </section>
-        <section class="idea">
-          <small>Raport tygodniowy</small>
-          <h2>Co działa po siedmiu dniach?</h2>
-          <p>
-            Ten przegląd łączy różne terminy pomiaru i rodzaje promocji. W
-            raporcie porównasz posty w tym samym wieku, osobno dla każdego
-            rodzaju dystrybucji.
-          </p>
-          <button onclick={() => (view = "weekly")}
-            >Porównaj publikacje →</button
-          >
-        </section>
-      </div>
-      <section class="list">
-        <div class="bar">
-          <h2>
-            {filter ? names[filter] : "Publikacje"} <em>{selected.length}</em>
-          </h2>
-          {#if filter}<button onclick={() => (filter = "")}
-              >Pokaż wszystkie ×</button
-            >{/if}
-        </div>
-        <div class="table">
-          <table>
-            <thead
-              ><tr
-                ><th>Publikacja</th><th>Format</th><th>Zasięg</th><th
-                  >Zapisania</th
-                ><th>Udostępnienia</th></tr
-              ></thead
-            >
-            <tbody
-              >{#each selected as post}
-                <tr
-                  ><td
-                    >{post.title}<span
-                      >{day(post.published_at)} · Pomiar {day(
-                        post.observed_at,
-                      )}</span
-                    ></td
-                  ><td>{singular[post.format]}</td><td>{format(post.reach)}</td
-                  ><td>{format(post.saves)}</td><td>{format(post.shares)}</td
-                  ></tr
-                >
-              {/each}</tbody
-            >
-          </table>
-        </div>
-        <p class="foot">
-          Najnowszy pomiar każdej publikacji, maksymalnie 2000 postów. Kreska
-          oznacza brak danych. Sumy obejmują dostępne wartości. Mediana pomija
-          braki i zerowy zasięg.
-        </p>
-      </section>
+      {#key report.sample}
+        <Analysis
+          posts={items}
+          sample={report.sample}
+          weekly={() => (view = "weekly")}
+        />
+      {/key}
     {:else}<h2>Brak publikacji</h2>
       <button onclick={() => request("demo")}>Pokaż przykład</button>{/if}
     <details>

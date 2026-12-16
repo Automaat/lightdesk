@@ -234,7 +234,7 @@ async fn database_snapshots_oauth_and_scheduler() {
     let _ = erase(ctx(), "ERASE".into()).await.unwrap();
     assert_eq!(
         history(&app).await,
-        json!({"posts":[],"followers":[],"daily_reach":[],"experiments":[],"agent_reads":[]})
+        json!({"posts":[],"followers":[],"daily_reach":[],"experiments":[],"agent_reads":[],"topics":[]})
     );
     assert!(!app.ready().await.unwrap());
     db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
