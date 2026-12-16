@@ -295,6 +295,18 @@ pub(super) async fn list(
     let mut stats = events::totals(&tx).await?;
     let unknown = stats.remove(&None).unwrap_or_default();
     let mut total = unknown;
+    let feed = tx
+        .query_one(
+            "SELECT traffic,failed,refreshed FROM instagram LEFT JOIN growth_feed ON one=owner",
+            &[],
+        )
+        .await?;
+    let cached: Option<&str> = feed.get(0);
+    let mut attributed = crate::traffic::campaigns(&tx, cached).await?;
+    let traffic = cached
+        .map(serde_json::from_str::<crate::traffic::Traffic>)
+        .transpose()
+        .map_err(|_| Error::Storage)?;
     let mut campaigns = Vec::new();
     let rows = tx
         .query(
@@ -316,6 +328,7 @@ pub(super) async fn list(
         total.add(results);
         let (interest, share) = interest::describe(&row, &url);
         campaigns.push(json!({
+            "last_28d":attributed.remove(&tag),
             "interest":interest,"share":share,"affiliate":row.get::<_,bool>("affiliate"),
             "tag":tag, "slug":slug, "destination":row.get::<_,&str>(2), "post":row.get::<_,Option<&str>>(3),
             "minutes":minutes, "cost_gr":cost, "version":row.get::<_,&str>(6), "url":url,
@@ -327,6 +340,9 @@ pub(super) async fn list(
     tx.commit().await?;
     Ok(Json(
         json!({"destinations":destinations,"campaigns":campaigns,"unknown":unknown,
+        "traffic_failed":feed.get::<_,Option<bool>>(1).unwrap_or_default(),
+        "refreshed":feed.get::<_,Option<chrono::DateTime<chrono::Utc>>>(2),
+        "campaigns_partial":traffic.and_then(|t|t.campaigns_partial),
         "total":total,"events":events,"more":more}),
     ))
 }

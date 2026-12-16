@@ -127,6 +127,52 @@ async fn database_snapshots_portfolio() {
     assert_eq!(read().await.unwrap().0["events"], json!([]));
     assert_eq!(import(batch.clone()).await.unwrap().0["added"], 5);
     assert_eq!(import(batch.clone()).await.unwrap().0["unchanged"], 5);
+    let digest: String = db
+        .query_one(
+            "SELECT encode(sha256(convert_to($1,'UTF8')),'hex')",
+            &[&tag],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let mut report = json!({"as_of":day,"rows":[{"day":day,"ig":1,"page":"contact","views":10,"clicks":3}],
+        "campaigns":{"partial":false,"rows":[{"digest":digest,"views":5,"clicks":2},{"digest":"b".repeat(64),"views":3,"clicks":0}]}});
+    let cached = crate::traffic::test_cache(&app, report.clone())
+        .await
+        .unwrap();
+    assert!(!cached.contains(&"b".repeat(64)));
+    db.execute("INSERT INTO growth_feed(traffic) VALUES($1)", &[&cached])
+        .await
+        .unwrap();
+    let result = read().await.unwrap().0;
+    let recent = &result["campaigns"][0]["last_28d"];
+    assert_eq!(recent["views"], 5);
+    assert_eq!(recent["email_clicks"], 2);
+    assert_eq!(recent["enquiries"], 1);
+    assert_eq!(recent["qualified"], 1);
+    assert_eq!(recent["orders"], 1);
+    let brief = serde_json::to_value(crate::growth::brief(&app).await.unwrap()).unwrap();
+    assert_eq!(&brief["campaigns_28d"][0], recent);
+    assert!(recent["untrusted_title"].is_string());
+    assert!(!brief.to_string().contains(tag));
+    assert!(!brief.to_string().contains(&digest));
+    report["campaigns"]["rows"] = json!([]);
+    for partial in [true, false] {
+        report["campaigns"]["partial"] = json!(partial);
+        let cached = crate::traffic::test_cache(&app, report.clone())
+            .await
+            .unwrap();
+        db.execute("UPDATE growth_feed SET traffic=$1", &[&cached])
+            .await
+            .unwrap();
+        let result = read().await.unwrap().0;
+        let recent = &result["campaigns"][0]["last_28d"];
+        if partial {
+            assert!(recent.is_null())
+        } else {
+            assert_eq!(recent["views"], 0)
+        }
+    }
     let mut conflict = json!([batch[2], batch[0]]);
     conflict[0]["event_id"] = json!("6".repeat(32));
     conflict[1]["cost_gr"] = json!(0);

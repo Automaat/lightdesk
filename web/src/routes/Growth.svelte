@@ -67,7 +67,17 @@
       source: string;
       published: string;
     }[];
+    campaigns_28d: {
+      slug: string;
+      untrusted_title: string | null;
+      views: number;
+      email_clicks: number;
+      enquiries: number;
+      qualified: number;
+      orders: number;
+    }[];
     traffic: null | {
+      campaigns_partial: boolean | null;
       as_of: string;
       totals: Totals;
       sections: Record<keyof typeof names, Totals>;
@@ -194,9 +204,36 @@
         {/each}
         <p class="foot">
           Odczyt {new Date(data.refreshed!).toLocaleString("pl-PL")}. Liczymy
-          odsłony od uruchomienia licznika. Źródło dotyczy tylko strony wejścia.
-          Kliknięcie może nie zakończyć się wysłaniem wiadomości.
+          odsłony od uruchomienia licznika. Link kampanii zachowuje źródło także
+          przy bezpośrednim przejściu do kontaktu. Kliknięcie może nie zakończyć
+          się wysłaniem wiadomości.
         </p>
+        {#if data.campaigns_28d.length}
+          <strong>Kampanie · do 5 z najlepszymi wynikami</strong>
+          {#each data.campaigns_28d as campaign}
+            <article>
+              <strong>{campaign.slug}</strong>
+              {#if campaign.untrusted_title}<p>
+                  {campaign.untrusted_title}
+                </p>{/if}
+              <small
+                >Odsłony {n(campaign.views)} · Kliknięcia e-mail {n(
+                  campaign.email_clicks,
+                )} · Zapytania {n(campaign.enquiries)} · Zakwalifikowane {n(
+                  campaign.qualified,
+                )} · Zamówienia {n(campaign.orders)}</small
+              >
+            </article>
+          {/each}
+        {:else if data.traffic.campaigns_partial === false}
+          <p>
+            Utwórz link kampanii dla wybranego posta. Po odświeżeniu ruchu
+            zobaczysz tu jego wyniki.
+          </p>
+        {/if}
+        {#if data.traffic.campaigns_partial}<p role="status">
+            Osiągnięto dzienny limit kodów. Dane kampanii są częściowe.
+          </p>{/if}
       {/if}
       {#if data.traffic_failed}<p role="status">
           Ostatni odczyt strony się nie powiódł. Sprawdź wdrożenie licznika i
