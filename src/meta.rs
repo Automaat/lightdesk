@@ -41,6 +41,13 @@ fn parse_time(time: &str) -> Result<DateTime<Utc>, Error> {
 }
 
 pub async fn response(req: reqwest::RequestBuilder) -> Result<Value, Error> {
+    graph_response(req, false).await
+}
+
+async fn graph_response(
+    req: reqwest::RequestBuilder,
+    media_insights: bool,
+) -> Result<Value, Error> {
     let res = req.send().await.map_err(|_| Error::Temporary)?;
     let status = res.status();
     let wait = res
@@ -58,6 +65,14 @@ pub async fn response(req: reqwest::RequestBuilder) -> Result<Value, Error> {
     }
     if status.is_server_error() || v["error"]["is_transient"] == true {
         return Err(Error::Temporary);
+    }
+    // Meta cannot measure posts published before professional account conversion.
+    if media_insights
+        && status == 400
+        && code == Some(100)
+        && v["error"]["error_subcode"].as_i64() == Some(2108006)
+    {
+        return Ok(serde_json::json!({"data": []}));
     }
     if !status.is_success() || !v.is_object() || !v["error"].is_null() {
         return Err(Error::Meta);
@@ -203,11 +218,12 @@ impl Meta {
         if !id(object) {
             return Err(Error::Meta);
         }
-        let value = response(
+        let value = graph_response(
             self.client
                 .get(format!("{}/{object}/{edge}", self.host))
                 .query(params)
                 .bearer_auth(&self.token),
+            edge == "insights" && object != self.account,
         )
         .await?;
         if !value["data"].is_array() || !value["error"].is_null() {
@@ -333,6 +349,89 @@ mod tests {
     use axum::{Json, Router, extract::Query, http::HeaderMap, routing::get};
     use serde_json::json;
     use std::collections::HashMap;
+
+    #[tokio::test]
+    async fn preconversion_posts_keep_metadata_and_do_not_block_the_page() {
+        use axum::http::StatusCode;
+
+        let unavailable = || async {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":{"code":100,"error_subcode":2108006}})),
+            )
+        };
+        let media = |Query(q): Query<HashMap<String, String>>| async move {
+            if let Some(after) = q.get("after") {
+                assert_eq!(after, "next");
+                return Json(json!({"data":[]}));
+            }
+            Json(json!({
+                "data": [
+                    {"id":"11","caption":"Archive","media_type":"IMAGE",
+                     "media_product_type":"FEED","timestamp":"2017-01-02T11:00:00Z"},
+                    {"id":"12","media_type":"IMAGE","media_product_type":"FEED",
+                     "timestamp":"2017-01-03T11:00:00Z"}
+                ],
+                "paging":{"next":"ignored","cursors":{"after":"next"}}
+            }))
+        };
+        let measured =
+            || async { Json(json!({"data":[{"name":"reach","values":[{"value":12}]}]})) };
+        let routes = Router::new()
+            .route("/42/media", get(media))
+            .route("/11/insights", get(unavailable))
+            .route("/12/insights", get(measured))
+            .route("/42/insights", get(unavailable))
+            .route(
+                "/13/insights",
+                get(|| async {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"error":{"code":100,"error_subcode":2108007}})),
+                    )
+                }),
+            )
+            .route(
+                "/14/insights",
+                get(|| async {
+                    (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({"error":{"code":100,"error_subcode":2108006}})),
+                    )
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        let m = Meta {
+            login: Login::Unified,
+            client: client().unwrap(),
+            host,
+            account: "42".into(),
+            token: "example".into(),
+        };
+        let (rows, cursor) = m.fetch(None).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(cursor.is_none());
+        assert_eq!(rows[0].title, "Archive");
+        let p = &rows[0];
+        assert_eq!(
+            [p.reach, p.saves, p.shares, p.follows, p.watch_ms],
+            [None; 5]
+        );
+        assert_eq!(rows[1].reach, Some(12));
+        crate::data::validate(&rows).unwrap();
+        assert!(matches!(m.daily(2).await, Err(Error::Meta)));
+        assert!(matches!(
+            m.get("13", "insights", &[]).await,
+            Err(Error::Meta)
+        ));
+        assert!(matches!(
+            m.get("14", "insights", &[]).await,
+            Err(Error::Access)
+        ));
+        task.abort();
+    }
 
     #[tokio::test]
     async fn unified_login_reads_only_the_configured_instagram_account() {
