@@ -424,3 +424,33 @@ CREATE TABLE IF NOT EXISTS reel_cuts (
     FOREIGN KEY (library,trip) REFERENCES archive_sync ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX IF NOT EXISTS reel_choice ON reel_cuts(draft) WHERE accepted_at IS NOT NULL;
+
+CREATE OR REPLACE VIEW accepted_reels AS
+  SELECT c.*, d.title, d.day,
+    encode(sha256(convert_to(jsonb_build_array(p.account_id,c)::text,'UTF8')), 'hex') AS choice
+  FROM reel_cuts c
+  JOIN content_drafts d ON d.id=c.draft AND d.revision=c.draft_revision AND d.kind='reel'
+  JOIN archive_sync a USING(library,trip)
+  CROSS JOIN profile p
+  WHERE c.accepted_at IS NOT NULL AND c.rendered_id IS NOT NULL AND NOT a.offline;
+
+CREATE TABLE IF NOT EXISTS reel_publications (
+    owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
+    media_id text PRIMARY KEY,
+    version bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+    choice text NOT NULL,
+    draft bigint NOT NULL REFERENCES content_drafts(id) ON DELETE CASCADE,
+    draft_revision bigint NOT NULL,
+    library text NOT NULL,
+    trip bigint NOT NULL,
+    project bigint NOT NULL,
+    studio_revision bigint NOT NULL,
+    plan_id text NOT NULL,
+    rendered_id text NOT NULL,
+    accepted_at timestamptz NOT NULL,
+    template text NOT NULL,
+    hook text NOT NULL,
+    typography text,
+    frames integer NOT NULL CHECK(frames > 0),
+    FOREIGN KEY (library,trip) REFERENCES archive_sync ON DELETE CASCADE
+);

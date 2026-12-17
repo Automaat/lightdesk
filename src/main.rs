@@ -35,6 +35,7 @@ const EXAMPLE: &str = include_str!("../examples/insights.csv");
 enum Error {
     Studio,
     CutChanged,
+    ReelLinkConflict,
     CutInput,
     StudioBusy,
     Content,
@@ -88,6 +89,10 @@ impl IntoResponse for Error {
             Self::CutChanged => (
                 StatusCode::CONFLICT,
                 "Zmieniono projekt, wybór materiałów lub prawa. Otwórz ponownie montaż i sprawdź wersję.",
+            ),
+            Self::ReelLinkConflict => (
+                StatusCode::CONFLICT,
+                "Sprawdź rolkę, zaakceptowaną wersję i dostęp do wyjazdów. Jeśli rolka ma już powiązanie, przywróć dostęp do jego wyjazdu przed zmianą.",
             ),
             Self::CutInput => (
                 StatusCode::UNPROCESSABLE_ENTITY,

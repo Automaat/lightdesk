@@ -18,6 +18,7 @@
     type HistoryItem,
   } from "./content";
   import ContentInsights from "./ContentInsights.svelte";
+  import ReelOutcomes from "./ReelOutcomes.svelte";
   import DraftEditor from "./DraftEditor.svelte";
 
   let { connected }: { connected: boolean } = $props();
@@ -28,7 +29,7 @@
     error = $state(""),
     notice = $state("");
   let current = $state(false),
-    insights = $state(false);
+    view = $state("calendar");
   let editor = $state<{ value: Draft; existing?: Entry }>(),
     proposals = $state<Draft[]>([]);
   let detail = $state<HistoryItem>(),
@@ -86,7 +87,7 @@
     editor = undefined;
     if (day) {
       navigate(day);
-      insights = false;
+      view = "calendar";
       current = false;
     }
     proposals = [];
@@ -148,11 +149,16 @@
 <section aria-label="Redakcja Instagrama">
   <div class="tools">
     <div class="switch">
-      <button aria-pressed={!insights} onclick={() => (insights = false)}
-        >Kalendarz</button
+      <button
+        aria-pressed={view === "calendar"}
+        onclick={() => (view = "calendar")}>Kalendarz</button
       >
-      <button aria-pressed={insights} onclick={() => (insights = true)}
-        >Analiza treści</button
+      <button
+        aria-pressed={view === "insights"}
+        onclick={() => (view = "insights")}>Analiza treści</button
+      >
+      <button aria-pressed={view === "reels"} onclick={() => (view = "reels")}
+        >Wyniki rolek</button
       >
     </div>
     <div class="tools">
@@ -167,7 +173,9 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if busy || notice}<p role="status">{busy ? "Wczytuję…" : notice}</p>{/if}
   {#if data}
-    {#if insights}
+    {#if view === "reels"}
+      {#key data}<ReelOutcomes />{/key}
+    {:else if view === "insights"}
       <ContentInsights board={data} pick={(p) => create(nextDay, p)} />
     {:else}
       <div class="layout">
@@ -382,6 +390,7 @@
     flex-wrap: wrap;
   }
   .switch {
+    flex-wrap: wrap;
     background: #e8ebe4;
     border-radius: 10px;
     padding: 3px;
