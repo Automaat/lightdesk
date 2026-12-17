@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import ReelCut from "./ReelCut.svelte";
   import {
     cover,
     formats,
@@ -194,6 +195,9 @@
       </div>
     </fieldset>
   </form>
+  {#if existing?.kind === "reel" && draft.kind === "reel"}
+    <ReelCut entry={existing} />
+  {/if}
 </dialog>
 
 <style>

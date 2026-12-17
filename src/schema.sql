@@ -394,3 +394,33 @@ CREATE TABLE IF NOT EXISTS content_covers (
     fetched timestamptz NOT NULL DEFAULT now(),
     preview bytea NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS reel_projects (
+    draft bigint PRIMARY KEY REFERENCES content_drafts(id) ON DELETE CASCADE,
+    library text NOT NULL,
+    trip bigint NOT NULL,
+    project bigint NOT NULL,
+    FOREIGN KEY (library,trip) REFERENCES archive_sync ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS reel_cuts (
+    draft bigint NOT NULL REFERENCES content_drafts(id) ON DELETE CASCADE,
+    draft_revision bigint NOT NULL,
+    library text NOT NULL,
+    trip bigint NOT NULL,
+    project bigint NOT NULL,
+    source text NOT NULL,
+    studio_revision bigint NOT NULL,
+    plan_id text NOT NULL,
+    job text NOT NULL,
+    template text NOT NULL,
+    hook text NOT NULL,
+    typography text,
+    audio boolean NOT NULL,
+    captions boolean NOT NULL,
+    frames integer NOT NULL,
+    accepted_at timestamptz,
+    rendered_id text,
+    PRIMARY KEY (draft, library, project, plan_id),
+    FOREIGN KEY (library,trip) REFERENCES archive_sync ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reel_choice ON reel_cuts(draft) WHERE accepted_at IS NOT NULL;

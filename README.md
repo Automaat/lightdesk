@@ -255,6 +255,30 @@ Use `GET /api/plan/{YYYY-MM-DD}` with a Monday. The response includes `version`,
 
 Other changes take a zero-based `day` (Monday is 0). Use `move` with `to`, `language` with `language`, `replace` with the selected `asset` and `revision`, or `remove`. Reserve `approve` with the reviewed `fingerprint` for explicit human approval. A stale plan version or approval conflict returns 409. As with the archive API, local processes are trusted.
 
+## Full Reel edits from Redakcja
+
+This optional connection targets the [Studio v1 interface and private edit-plan v2](https://github.com/Automaat/cinebase/blob/e1d460727614a4de13b53df8637d4690e47c01c4/EDITING.md#lightdesk-entry-point-v1). Keep Studio, its CLI, the indexed catalog and cache on the same trusted machine. Use a matching current Studio and CLI. The older archive preview renderer remains independent.
+
+1. Configure and sync a current Cinebase archive as above. Create a dedicated **Rolka** project in Studio for the draft. Choose exact files and review usage rights in Lightdesk. Only ready captures in an authorized trip qualify. Legacy catalogs are unsupported.
+2. Approve the project and its ordered capture IDs in `~/.config/lightdesk/studio.json` (mode 600). Use absolute paths and Studio's loopback port. This synthetic example permits project 7 in trip 1 only when its entire selection matches captures 12 and 18.
+
+   ```json
+   {
+     "port": 8787,
+     "cinebase": "/private/bin/cinebase",
+     "cache": "/private/cache",
+     "projects": [{"trip": 1, "project": 7, "assets": [12, 18]}]
+   }
+   ```
+
+3. Restart Lightdesk. Save a Reel in **Redakcja**, reopen it and expand **Pełny montaż w Cinebase**. Select the project and open the timeline. An empty project starts with the configured order, three seconds per still and up to four seconds per clip. Existing plans retain their shot edits. Change the first subtitle (120 UTF-8 bytes), keep or replace clip audio and save. Use Studio for speed changes, music, mixing, further captions and shot order. Writes affect the selected Studio project directly, including other drafts sharing it.
+4. Apply an optional opening, then render the saved revision. Photo templates use the first shot. Remove the Remotion layer before changing inputs that affect it. Compare the finished variants, review the film in Studio and select the current saved revision. Restore an older version in Studio and render again to choose it. No step schedules or publishes a post.
+5. After a conflict or interrupted write, reopen and inspect the saved version before retrying. Refresh the archive after media changes. Restore Studio or the local renderer after an outage. A retry reuses an active or completed render. Lightdesk never retries writes automatically.
+
+The editor lists configured choices with `GET /api/content/{draft}/studio`. Send `POST /api/content/{draft}/cut` with `X-Lightdesk: 1` and e.g. `{"revision":"1","trip":"1","project":"7","action":{"kind":"open"}}`. Subsequent actions include the returned `binding` in `action`. Use `save` with `audio` (`keep`, `original`, `silent`) and optional first-shot `caption`, `template` with `design` (`None`, `LocationIntro`, `PhotoReveal`, `ExposureSettings`), `render`, or `accept` with a ready variant's `id`.
+
+The private `reel_cuts` record with `accepted_at` identifies the draft revision, project, source fingerprint, immutable Studio revision, input and rendered edit-plan IDs, template, opening medium (photo or video), explicit serif choice when available, frame count at 30 fps, audio and caption presence. The draft's inspiration field is independent of the selected cut. Deleting the draft, forgetting the trip or erasing history removes the local associations. Studio retains its own revisions and exports. The browser receives no media paths, plan payloads, overlay props or service diagnostics.
+
 ## Cinebase previews
 
 Review a week in **Plan tygodnia**, confirm usage rights and approve the plan for creative preparation. Expand **Podglądy i warianty** on a card. Select a format, order additional ready assets, adjust horizontal focus and click **Przygotuj w Cinebase**. Compare crops and select a version for further work. This step never publishes to Instagram.

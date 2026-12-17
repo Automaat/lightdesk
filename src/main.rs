@@ -33,6 +33,9 @@ const EXAMPLE: &str = include_str!("../examples/insights.csv");
 
 #[derive(Debug)]
 enum Error {
+    Studio,
+    CutChanged,
+    CutInput,
     Content,
     ContentChanged,
     TopicChanged,
@@ -77,6 +80,18 @@ enum Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, msg) = match self {
+            Self::Studio => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Sprawdź połączenie ze Studio, narzędzie Cinebase i dostępność renderera. Otwórz ponownie montaż.",
+            ),
+            Self::CutChanged => (
+                StatusCode::CONFLICT,
+                "Zmieniono projekt, wybór materiałów lub prawa. Otwórz ponownie montaż i sprawdź wersję.",
+            ),
+            Self::CutInput => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Sprawdź długość napisu, dźwięk i zgodność szablonu z ujęciami.",
+            ),
             Self::Content => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź szkic, datę, źródło i format okładki. Limit kalendarza to 365 wpisów.",
@@ -446,8 +461,11 @@ fn database() -> Result<tokio_postgres::Config> {
             )
         })
         .context("run mise run setup first")?;
+    let port = 55439;
+    #[cfg(test)]
+    let port = env::var("LIGHTDESK_TEST_DB_PORT").map_or(Ok(port), |s| s.parse())?;
     db.host("127.0.0.1")
-        .port(55439)
+        .port(port)
         .user("lightdesk")
         .dbname("lightdesk")
         .password(password);
@@ -496,6 +514,7 @@ async fn main() -> Result<()> {
     let routes = Router::new()
         .route("/api/health", get(ops::health))
         .route("/api/operations", get(ops::status))
+        .merge(archive::studio::routes(archive::studio::Studio::load()?))
         .layer(axum::Extension(archive.clone().map(Arc::new)))
         .route("/api/report", get(dashboard))
         .route("/api/analysis", get(analysis::read))
