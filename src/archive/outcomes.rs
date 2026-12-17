@@ -194,12 +194,12 @@ pub(super) async fn change(
             return Ok(Json(json!({"changed":false})));
         }
         if previous != Some(row.get("version")) {
-            return Err(Error::ContentChanged);
+            return Err(Error::ReelLinkConflict);
         }
         tx.execute("DELETE FROM reel_publications WHERE media_id=$1", &[media])
             .await?;
     } else if previous.is_some() {
-        return Err(Error::ContentChanged);
+        return Err(Error::ReelLinkConflict);
     }
     if let Change::Link {
         draft,
@@ -220,7 +220,7 @@ pub(super) async fn change(
              ON CONFLICT(media_id) DO NOTHING",
             &[media,&cfg.library,&trips,draft,revision,choice]).await?;
         if inserted != 1 {
-            return Err(Error::CutChanged);
+            return Err(Error::ReelLinkConflict);
         }
     }
     tx.commit().await?;

@@ -150,9 +150,41 @@ async fn database_snapshots_reel_outcomes() {
             .is_err()
         );
     }
+    db.batch_execute(
+        "INSERT INTO archive_sync(library,trip,offline) VALUES('private-library',2,false);
+        UPDATE reel_cuts SET trip=2",
+    )
+    .await
+    .unwrap();
+    let restricted = Extension(Some(Arc::new(Config {
+        trips: [2].into(),
+        ..cfg.clone()
+    })));
+    let visible = list(State(app.clone()), restricted.clone())
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(visible["links"], json!([]));
+    let replacement = json!({"action":"link","media":"81","draft":"1","revision":"2",
+        "choice":visible["choices"][0]["choice"]});
+    assert!(matches!(
+        change(
+            State(app.clone()),
+            restricted,
+            axum::Json(serde_json::from_value(replacement).unwrap())
+        )
+        .await,
+        Err(Error::ReelLinkConflict)
+    ));
+    db.batch_execute("UPDATE reel_cuts SET trip=1")
+        .await
+        .unwrap();
     link["revision"] = json!("2");
     link["previous"] = version.clone();
-    assert!(write(link.clone()).await.is_err());
+    assert!(matches!(
+        write(link.clone()).await,
+        Err(Error::ReelLinkConflict)
+    ));
     assert_eq!(read().await.unwrap().0["links"][1]["version"], version);
     link["choice"] = report["choices"][0]["choice"].clone();
     assert_eq!(write(link.clone()).await.unwrap().0["changed"], true);
