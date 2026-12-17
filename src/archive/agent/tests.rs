@@ -5,6 +5,8 @@ use crate::archive::{
 };
 use serde_json::json;
 
+mod outcomes;
+
 #[test]
 fn only_typed_reads() {
     let tools = Agent::tool_router().list_all();

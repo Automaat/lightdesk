@@ -2,6 +2,7 @@ pub(crate) mod agent;
 mod copy;
 mod curation;
 mod editions;
+mod outcomes;
 mod partners;
 mod planner;
 mod portfolio;
@@ -30,6 +31,10 @@ pub fn routes(config: Option<Config>, renderer: Option<renders::Engine>) -> Rout
         .merge(renders::routes(renderer))
         .merge(copy::routes())
         .merge(editions::routes())
+        .route(
+            "/api/content/reels",
+            get(outcomes::list).post(outcomes::change),
+        )
         .route("/api/partners/example", get(partners::example))
         .route("/api/partners", get(partners::list).post(partners::change))
         .merge(publishing::routes())

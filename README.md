@@ -281,6 +281,18 @@ The private `reel_cuts` record with `accepted_at` identifies the draft revision,
 
 Acceptance belongs to the reviewed draft revision. Changing the draft or its format retains that historical choice. To find the current choice for a Reel, join `reel_cuts c` to `content_drafts d` on `d.id = c.draft AND d.kind = 'reel' AND d.revision = c.draft_revision`, require `c.accepted_at IS NOT NULL` and check current archive access.
 
+### Results for manually published Reels
+
+1. Publish manually, then import or sync the Instagram post. Open **Redakcja → Wyniki rolek**. Choose the published Reel by date and media ID, check the accepted draft and Studio revisions and select **Powiąż z rolką**. The picker covers the latest 2,000 posts and existing Reel links. The draft's inspiration, caption and calendar date never create a match.
+2. Select the same post to replace a mistaken link, or use **Usuń powiązanie** to remove it. Each post has at most one link. These actions change only local attribution. They never update Instagram or the publication queue.
+3. Compare templates, first shots (photo or video), lengths (under 10 seconds, 10 to under 30, or 30 and above at 30 fps) and typography. An unspecified typeface stays unknown. Later draft edits and new cut approvals leave recorded choices intact. Deleting a draft, forgetting its trip or erasing history removes its links. Access is limited to configured trips. The analytics export omits the private associations.
+
+Each linked post contributes only its latest observation, including promotions. If that observation is no longer a Reel, the link stays available for removal but leaves the comparison. Each metric has its own median and measured count. Zero counts, missing values do not. Treat fewer than three measurements as sparse. Timing, audience and promotion vary across posts. Differences do not establish cause.
+
+- `GET /api/content/reels` returns the picker, current accepted `choices`, saved `links` and grouped outcomes. Only an online trip with a current accepted Reel revision offers a new choice.
+- Send `POST /api/content/reels` with `X-Lightdesk: 1` and `{"action":"link","media":"81","draft":"1","revision":"2","choice":"…"}`. Use the exact strings from the selected choice and its `cut`. For a replacement, include `previous` with the link's string version. Use `{"action":"unlink","media":"81","previous":"3"}` to remove it. Refresh after a conflict.
+- Read-only MCP `insights` returns the same groups in `reel_outcomes` across all accessible links, independent of pagination. Each row has a dimension, label, post count and `{n, median}` for reach, saves, shares, total watch milliseconds, average watch milliseconds per initial play and three-second skip percentage. The dashboard displays watch times in seconds.
+
 ## Cinebase previews
 
 Review a week in **Plan tygodnia**, confirm usage rights and approve the plan for creative preparation. Expand **Podglądy i warianty** on a card. Select a format, order additional ready assets, adjust horizontal focus and click **Przygotuj w Cinebase**. Compare crops and select a version for further work. This step never publishes to Instagram.

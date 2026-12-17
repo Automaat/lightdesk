@@ -113,6 +113,7 @@ impl Audience {
 
 #[derive(Serialize, JsonSchema)]
 struct Insights {
+    reel_outcomes: Vec<super::outcomes::Group>,
     audience: Option<Audience>,
     next_offset: Option<usize>,
     formats: Vec<FormatStats>,
@@ -265,6 +266,10 @@ impl Agent {
             .start()
             .await?;
         let data = report(crate::latest_in(&tx).await?, false, false);
+        let reel_outcomes = match (self.config)() {
+            Some(cfg) => super::outcomes::groups(&tx, &cfg).await?,
+            None => Vec::new(),
+        };
         let topics: std::collections::BTreeMap<String, String> = tx
             .query("SELECT media_id,topic FROM post_topics", &[])
             .await?
@@ -304,6 +309,7 @@ impl Agent {
             })
             .collect();
         let mut out = Insights {
+            reel_outcomes,
             audience,
             next_offset: None,
             formats: data.groups,
@@ -419,7 +425,7 @@ impl Agent {
 
 #[tool_router]
 impl Agent {
-    /// Instagram measurements, reel skips and watch times, follower geography and median saves plus shares per 1,000 reached by format. Follow next_offset for history. Missing metrics are null.
+    /// Instagram measurements, follower geography and format rates. reel_outcomes groups manually linked Reels by accepted choices, using the latest observation per post. Medians are descriptive, with independent sample sizes. Treat n below 3 as sparse. Follow next_offset for history. Missing metrics are null.
     #[tool(annotations(
         read_only_hint = true,
         destructive_hint = false,
