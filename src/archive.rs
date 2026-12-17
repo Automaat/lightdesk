@@ -9,6 +9,7 @@ pub(crate) mod publishing;
 mod references;
 pub(crate) mod renders;
 mod source;
+pub(crate) mod studio;
 use crate::{App, Error};
 use axum::{
     Extension, Json, Router,
