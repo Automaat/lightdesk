@@ -88,6 +88,14 @@ async fn disconnected_and_invalid_studio_are_distinct() {
         cinebase: PathBuf::new(),
     };
     let api = Router::new()
+        .route(
+            "/api/projects/1/timeline/render",
+            post(|| async { StatusCode::CONFLICT }),
+        )
+        .route(
+            "/api/direction/runs",
+            get(|| async { Json(json!({"busy":true})) }),
+        )
         .route("/conflict", post(|| async { StatusCode::CONFLICT }))
         .route(
             "/error",
@@ -98,6 +106,10 @@ async fn disconnected_and_invalid_studio_are_distinct() {
             post(|| async { StatusCode::UNPROCESSABLE_ENTITY }),
         );
     let server = tokio::spawn(axum::serve(listener, api).into_future());
+    assert!(matches!(
+        studio.render(1, json!({})).await,
+        Err(Error::StudioBusy)
+    ));
     assert!(matches!(
         studio.request("/conflict", Some(json!({}))).await,
         Err(Error::CutChanged)

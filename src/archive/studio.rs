@@ -67,6 +67,22 @@ impl Studio {
         Ok(Some(studio))
     }
 
+    async fn render(&self, project: i64, revision: Value) -> Result<Value, Error> {
+        let job = self
+            .request(
+                &format!("/api/projects/{project}/timeline/render"),
+                Some(revision),
+            )
+            .await;
+        if matches!(job, Err(Error::CutChanged))
+            && let Ok(runs) = self.request("/api/direction/runs", None).await
+            && runs["busy"] == true
+        {
+            return Err(Error::StudioBusy);
+        }
+        job
+    }
+
     async fn request(&self, path: &str, body: Option<Value>) -> Result<Value, Error> {
         let client = reqwest::Client::builder()
             .no_proxy()

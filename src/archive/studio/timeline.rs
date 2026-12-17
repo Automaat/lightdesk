@@ -267,13 +267,7 @@ impl Cut<'_> {
         if fresh.binding() != self.timeline.binding() || fresh.snapshot() != Some(version) {
             return Err(Error::CutChanged);
         }
-        let job = self
-            .studio
-            .request(
-                &format!("/api/projects/{}/timeline/render", p.project),
-                Some(fresh.revision()),
-            )
-            .await?;
+        let job = self.studio.render(p.project, fresh.revision()).await?;
         let slug = job["id"].as_str().ok_or(Error::Studio)?;
         super::validate_job(slug)?;
         if !matches!(job["status"].as_str(), Some("rendering" | "ready")) {

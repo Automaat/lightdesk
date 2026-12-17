@@ -1,3 +1,9 @@
+export function reelCaption(value: string) {
+  const line = value.split(/[\r\n]/, 1)[0].replace(/[\p{Cc}\p{Cs}]/gu, " ");
+  const { read } = new TextEncoder().encodeInto(line, new Uint8Array(120));
+  return line.slice(0, read);
+}
+
 export const formats = {
   reel: "Rolka",
   carousel: "Karuzela",

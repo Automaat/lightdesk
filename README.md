@@ -279,6 +279,8 @@ The editor lists configured choices with `GET /api/content/{draft}/studio`. Send
 
 The private `reel_cuts` record with `accepted_at` identifies the draft revision, project, source fingerprint, immutable Studio revision, input and rendered edit-plan IDs, template, opening medium (photo or video), explicit serif choice when available, frame count at 30 fps, audio and caption presence. The draft's inspiration field is independent of the selected cut. Deleting the draft, forgetting the trip or erasing history removes the local associations. Studio retains its own revisions and exports. The browser receives no media paths, plan payloads, overlay props or service diagnostics.
 
+Acceptance belongs to the reviewed draft revision. Changing the draft or its format retains that historical choice. To find the current choice for a Reel, join `reel_cuts c` to `content_drafts d` on `d.id = c.draft AND d.kind = 'reel' AND d.revision = c.draft_revision`, require `c.accepted_at IS NOT NULL` and check current archive access.
+
 ## Cinebase previews
 
 Review a week in **Plan tygodnia**, confirm usage rights and approve the plan for creative preparation. Expand **Podglądy i warianty** on a card. Select a format, order additional ready assets, adjust horizontal focus and click **Przygotuj w Cinebase**. Compare crops and select a version for further work. This step never publishes to Instagram.

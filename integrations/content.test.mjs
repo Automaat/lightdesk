@@ -7,7 +7,17 @@ import {
   planned,
   rank,
   proposeWeek,
+  reelCaption,
 } from "../web/src/routes/content.ts";
+
+test("Reel captions fit 120 UTF-8 bytes without splitting characters", () => {
+  assert.equal(reelCaption("ą".repeat(61)), "ą".repeat(60));
+  assert.equal(reelCaption("a".repeat(119) + "😀x"), "a".repeat(119));
+  assert.equal(reelCaption("😀".repeat(31)), "😀".repeat(30));
+  assert.equal(reelCaption("Świt\r\nNoc"), "Świt");
+  assert.equal(reelCaption("Świt\t☀"), "Świt ☀");
+  assert.equal(reelCaption(""), "");
+});
 
 test("calendar dates cross DST, year and week boundaries", () => {
   assert.equal(monday("2027-01-03"), "2026-12-28");

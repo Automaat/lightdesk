@@ -36,6 +36,7 @@ enum Error {
     Studio,
     CutChanged,
     CutInput,
+    StudioBusy,
     Content,
     ContentChanged,
     TopicChanged,
@@ -91,6 +92,10 @@ impl IntoResponse for Error {
             Self::CutInput => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Sprawdź długość napisu, dźwięk i zgodność szablonu z ujęciami.",
+            ),
+            Self::StudioBusy => (
+                StatusCode::CONFLICT,
+                "Studio renderuje inny film. Poczekaj na zakończenie i ponów próbę.",
             ),
             Self::Content => (
                 StatusCode::UNPROCESSABLE_ENTITY,

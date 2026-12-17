@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { request } from "./request";
-  import type { Entry } from "./content";
+  import { reelCaption, type Entry } from "./content";
 
   type Project = {
     trip: string;
@@ -158,15 +158,18 @@
         >
         {#if changeCaption}
           <label
-            >Napis (pusty usuwa tekst)<input
-              maxlength="120"
-              bind:value={caption}
+            >Napis (do 120 bajtów, pusty usuwa tekst)<input
+              value={caption}
+              oninput={(event) => {
+                const field = event.currentTarget;
+                field.value = reelCaption(field.value);
+                caption = field.value;
+              }}
             /></label
           >
           <button
             type="button"
-            onclick={() =>
-              (caption = entry.caption.split("\n")[0].slice(0, 120))}
+            onclick={() => (caption = reelCaption(entry.caption))}
             >Wstaw początek opisu szkicu</button
           >
         {/if}
