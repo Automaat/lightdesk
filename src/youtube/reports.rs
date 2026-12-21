@@ -21,6 +21,20 @@ pub(crate) struct Metrics {
     lost: u64,
 }
 
+#[derive(Deserialize)]
+struct RankedVideo {
+    video: String,
+    #[serde(flatten)]
+    metrics: Metrics,
+}
+
+#[derive(Deserialize)]
+struct Classification {
+    video: String,
+    #[serde(rename = "creatorContentType")]
+    kind: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Clone)]
 pub(crate) struct Video {
     pub video: String,
@@ -160,16 +174,17 @@ impl Google {
             .ok_or(Error::Youtube)
     }
 
-    async fn titles(&self, access: &str, channel: &str, videos: &mut [Video]) -> Result<(), Error> {
-        let ids = videos
-            .iter()
-            .map(|v| v.video.as_str())
-            .collect::<Vec<_>>()
-            .join(",");
+    async fn titles(
+        &self,
+        access: &str,
+        channel: &str,
+        ids: &str,
+        videos: &mut [Video],
+    ) -> Result<(), Error> {
         let data: Items = get(
             self.client.get(format!("{}/videos", self.data)).query(&[
                 ("part", "snippet"),
-                ("id", ids.as_str()),
+                ("id", ids),
                 ("fields", "items(id,snippet(title,channelId,publishedAt))"),
             ]),
             access,
@@ -215,6 +230,40 @@ impl Google {
         table.parse(dimensions, metrics)
     }
 
+    async fn classify(
+        &self,
+        access: &str,
+        period: &Period,
+        ids: &str,
+        videos: &mut [Video],
+    ) -> Result<bool, Error> {
+        let rows = self
+            .report::<Classification>(
+                access,
+                period,
+                "video,creatorContentType",
+                "views",
+                &[("filters", &format!("video=={ids}"))],
+            )
+            .await?;
+        // Only a unique, recognized type confirms a video's format.
+        for video in videos.iter_mut() {
+            let mut matches = rows.iter().filter(|row| row.video == video.video);
+            if let Some(kind) = matches.next().and_then(|row| row.kind.as_deref())
+                && matches.next().is_none()
+            {
+                let kind = kind.to_ascii_uppercase();
+                if matches!(
+                    kind.as_str(),
+                    "SHORTS" | "VIDEO_ON_DEMAND" | "LIVE_STREAM" | "STORY"
+                ) {
+                    video.kind = kind;
+                }
+            }
+        }
+        Ok(videos.iter().all(|v| v.kind != "UNSPECIFIED"))
+    }
+
     pub(super) async fn reports(
         &self,
         access: &str,
@@ -223,10 +272,10 @@ impl Google {
     ) -> Result<Reports, Error> {
         let (totals, top, sources) = tokio::join!(
             self.report::<Metrics>(access, &period, "", METRICS, &[]),
-            self.report::<Video>(
+            self.report::<RankedVideo>(
                 access,
                 &period,
-                "video,creatorContentType",
+                "video",
                 METRICS,
                 &[("sort", "-views"), ("maxResults", "20")]
             ),
@@ -255,14 +304,9 @@ impl Google {
         let top = top.and_then(|vs| {
             let mut ids = HashSet::new();
             if vs.len() > 20
-                || vs.iter().any(|v| {
-                    !valid_id(&v.video, 11)
-                        || !ids.insert(&v.video)
-                        || !matches!(
-                            v.kind.as_str(),
-                            "SHORTS" | "VIDEO_ON_DEMAND" | "LIVE_STREAM" | "STORY" | "UNSPECIFIED"
-                        )
-                })
+                || vs
+                    .iter()
+                    .any(|v| !valid_id(&v.video, 11) || !ids.insert(&v.video))
             {
                 return Err(Error::Youtube);
             }
@@ -301,10 +345,29 @@ impl Google {
                 .map(|v| !v.is_empty())
                 .map_err(|_| Error::Youtube),
         );
-        let mut videos = top.unwrap_or_default();
+        let mut videos: Vec<_> = top
+            .unwrap_or_default()
+            .into_iter()
+            .map(|rank| Video {
+                video: rank.video,
+                metrics: rank.metrics,
+                kind: "UNSPECIFIED".into(),
+                untrusted_title: None,
+                published_at: None,
+            })
+            .collect();
         let mut retention = None;
         if !videos.is_empty() {
-            let titles = self.titles(access, channel, &mut videos).await;
+            let ids = videos
+                .iter()
+                .map(|v| v.video.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            note(
+                "classification",
+                self.classify(access, &period, &ids, &mut videos).await,
+            );
+            let titles = self.titles(access, channel, &ids, &mut videos).await;
             note(
                 "metadata",
                 titles.map(|_| videos.iter().all(|v| v.untrusted_title.is_some())),

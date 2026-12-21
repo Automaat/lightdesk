@@ -22,6 +22,20 @@ const CHANNEL: &str = "UCabcdefghijklmnopqrstuv";
 const SHORT: &str = "Short_12345";
 const FILM: &str = "Film__12345";
 type Params = HashMap<String, String>;
+const SINGLE: usize = 7;
+const NO_TYPE: usize = 8;
+const UNKNOWN_TYPE: usize = 9;
+const AMBIGUOUS: usize = 10;
+const TYPE_ERROR: usize = 11;
+const EMPTY_RETENTION: usize = 12;
+
+fn selection(mode: usize) -> String {
+    if mode == SINGLE {
+        SHORT.into()
+    } else {
+        format!("{FILM},{SHORT}")
+    }
+}
 
 fn client_file() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -126,16 +140,46 @@ async fn report(
         .collect();
     let rows = match dimensions {
         "" => json!([[100, 80, 21.5, 12, 70.5, 10, 1]]),
-        "video,creatorContentType" => {
+        "video" => {
+            assert_eq!(
+                p["metrics"],
+                "views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost"
+            );
             assert_eq!(p["sort"], "-views");
             assert_eq!(p["maxResults"], "20");
-            json!([
-                [FILM, "VIDEO_ON_DEMAND", 80, 76, 15, 12, 80, 9, 0],
-                [SHORT, "SHORTS", 20, 4, 6.5, 8, 66, 1, 1]
-            ])
+            assert!(!p.contains_key("filters"));
+            let short = json!([SHORT, 20, 4, 6.5, 8, 66, 1, 1]);
+            if mode == SINGLE {
+                json!([short])
+            } else {
+                json!([[FILM, 80, 76, 15, 12, 80, 9, 0], short])
+            }
+        }
+        "video,creatorContentType" => {
+            if p.contains_key("sort") || p.contains_key("maxResults") || p["metrics"] != "views" {
+                return (StatusCode::BAD_REQUEST, "Unsupported query").into_response();
+            }
+            assert_eq!(p["filters"], format!("video=={}", selection(mode)));
+            let film = json!([FILM, "VIDEO_ON_DEMAND", 2]);
+            match mode {
+                SINGLE => json!([[SHORT, "SHORTS", 1]]),
+                NO_TYPE => json!([film]),
+                UNKNOWN_TYPE => json!([[SHORT, "future", 7], film]),
+                AMBIGUOUS => json!([[SHORT, "shorts", 7], film, [SHORT, "live_stream", 3]]),
+                TYPE_ERROR => return (StatusCode::FORBIDDEN, "private error body").into_response(),
+                _ => json!([[SHORT, "shorts", 99], film]),
+            }
         }
         "elapsedVideoTimeRatio" => {
-            assert_eq!(p["filters"], format!("video=={SHORT}"));
+            let focus = if matches!(mode, NO_TYPE | UNKNOWN_TYPE | AMBIGUOUS | TYPE_ERROR) {
+                FILM
+            } else {
+                SHORT
+            };
+            assert_eq!(p["filters"], format!("video=={focus}"));
+            if mode == EMPTY_RETENTION {
+                return Json(json!({"columnHeaders":columns,"rows":[]})).into_response();
+            }
             json!(
                 (1..=100)
                     .map(|i| json!([i as f64 / 100.0, 1.15]))
@@ -171,15 +215,92 @@ async fn service(fake: Arc<Fake>) -> Service {
             let id=if fake.mode.load(Ordering::SeqCst)==3{"UC0000000000000000000000"}else{CHANNEL};
             Json(json!({"items":[{"id":id,"snippet":{"title":"Private channel"}}]}))
         }))
-        .route("/videos",get(|Query(p):Query<Params>|async move{
-            assert_eq!(p["id"],format!("{FILM},{SHORT}"));
-            Json(json!({"items":([FILM,SHORT].map(|id|json!({"id":id,"snippet":{"channelId":CHANNEL,"publishedAt":"2026-02-03T00:00:00Z","title":"🌅".repeat(90)}})))}))
+        .route("/videos",get(|State(fake):State<Arc<Fake>>,Query(p):Query<Params>|async move{
+            assert_eq!(p["id"],selection(fake.mode.load(Ordering::SeqCst)));
+            Json(json!({"items":p["id"].split(',').map(|id|json!({"id":id,"snippet":{"channelId":CHANNEL,"publishedAt":"2026-02-03T00:00:00Z","title":"🌅".repeat(90)}})).collect::<Vec<_>>()}))
         })).with_state(fake)).await;
     let mut g = Google::load(client_file().path()).unwrap();
     g.data = addr.clone();
     g.analytics = format!("{addr}/reports");
     g.oauth = addr;
     Service(Some(Arc::new(g)))
+}
+
+#[tokio::test]
+async fn ranked_videos_survive_incomplete_reports() {
+    let fake = Arc::new(Fake::default());
+    let g = service(fake.clone()).await.0.unwrap();
+    for mode in [
+        0,
+        SINGLE,
+        NO_TYPE,
+        UNKNOWN_TYPE,
+        AMBIGUOUS,
+        TYPE_ERROR,
+        EMPTY_RETENTION,
+        5,
+    ] {
+        fake.mode.store(mode, Ordering::SeqCst);
+        fake.calls.store(0, Ordering::SeqCst);
+        let period = Period::recent("2026-03-10".parse().unwrap());
+        let r = g
+            .reports("synthetic-access", period, CHANNEL)
+            .await
+            .unwrap();
+        assert_eq!(
+            fake.calls.load(Ordering::SeqCst),
+            if mode == 5 { 3 } else { 5 }
+        );
+        if mode == 5 {
+            assert!(r.videos.is_empty() && r.retention.is_none());
+            assert_eq!(r.missing, ["channel", "videos", "traffic"]);
+            continue;
+        }
+        assert_eq!(r.videos.len(), if mode == SINGLE { 1 } else { 2 });
+        let videos = json!(r.videos);
+        if mode != SINGLE {
+            assert_eq!(videos[0]["video"], FILM);
+            assert_eq!(videos[0]["views"], 80);
+            assert_eq!(
+                videos[0]["creatorContentType"],
+                if mode == TYPE_ERROR {
+                    "UNSPECIFIED"
+                } else {
+                    "VIDEO_ON_DEMAND"
+                }
+            );
+        }
+        let last = &videos[r.videos.len() - 1];
+        assert_eq!(last["video"], SHORT);
+        assert_eq!(last["views"], 20);
+        assert_eq!(last["engagedViews"], 4);
+        assert_eq!(last["estimatedMinutesWatched"], 6.5);
+        assert_eq!(last["averageViewDuration"], 8.0);
+        assert_eq!(last["averageViewPercentage"], 66.0);
+        assert_eq!(last["subscribersGained"], 1);
+        assert_eq!(last["subscribersLost"], 1);
+        assert!(last["untrusted_title"].is_string());
+        match mode {
+            NO_TYPE | UNKNOWN_TYPE | AMBIGUOUS | TYPE_ERROR => {
+                assert_eq!(last["creatorContentType"], "UNSPECIFIED");
+                assert_eq!(r.retention.unwrap().video, FILM);
+                if mode == TYPE_ERROR {
+                    assert_eq!(r.failed, ["classification"]);
+                } else {
+                    assert_eq!(r.missing, ["classification"]);
+                }
+            }
+            EMPTY_RETENTION => {
+                assert!(r.retention.is_none());
+                assert_eq!(r.missing, ["retention"]);
+            }
+            _ => {
+                assert_eq!(last["creatorContentType"], "SHORTS");
+                assert_eq!(r.retention.unwrap().video, SHORT);
+                assert!(r.missing.is_empty() && r.failed.is_empty());
+            }
+        }
+    }
 }
 
 async fn login(base: &str, client: &Client, fake: &Fake) {
@@ -287,7 +408,7 @@ async fn database_snapshots_youtube() {
         .error_for_status()
         .unwrap();
     refresh(&app, &svc, None).await.unwrap();
-    assert_eq!(fake.calls.load(Ordering::SeqCst), 4);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 5);
     let initial = status().await;
     assert_eq!(initial["data"]["state"], "ready", "{initial}");
     assert_eq!(initial["data"]["reports"]["requested"], initial["recent"]);
@@ -372,6 +493,32 @@ async fn database_snapshots_youtube() {
         3
     );
     assert_ne!(initial["data"]["fetched_at"], current["data"]["fetched_at"]);
+    fake.mode.store(AMBIGUOUS, Ordering::SeqCst);
+    post("sync")
+        .json(&period)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let partial = read().send().await.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(partial["youtube"]["data"]["state"], "partial");
+    assert_eq!(
+        partial["youtube"]["data"]["reports"]["missing"],
+        json!(["classification"])
+    );
+    assert_eq!(partial["lightdesk"]["manual_links"], json!({}));
+    let updated = &partial["youtube"]["data"]["fetched_at"];
+    assert!(
+        !post("link")
+            .json(&json!({"video":SHORT,"media_id":"108","expected":"109","fetched":updated}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    crate::archive::agent::tests::check_planning(app.clone(), partial).await;
     permission(false)
         .send()
         .await

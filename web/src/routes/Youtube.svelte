@@ -66,9 +66,17 @@
   const groups: Record<string, string> = {
     channel: "kanał",
     videos: "filmy",
+    classification: "typy filmów",
     traffic: "źródła ruchu",
     metadata: "opisy filmów",
     retention: "utrzymanie uwagi",
+  };
+  const videoTypes: Record<string, string> = {
+    SHORTS: "Short",
+    VIDEO_ON_DEMAND: "Film na żądanie",
+    LIVE_STREAM: "Transmisja na żywo",
+    STORY: "Relacja",
+    UNSPECIFIED: "Nieznany",
   };
   const date = (v: string) => new Date(v).toLocaleString("pl-PL");
   const n = (v: number) =>
@@ -350,11 +358,9 @@
                   ><a href={"https://www.youtube.com/watch?v=" + v.video}
                     >{v.untrusted_title ?? v.video}</a
                   ><br />{v.published_at?.slice(0, 10)}</td
-                ><td
-                  >{v.creatorContentType === "SHORTS"
-                    ? "Short"
-                    : v.creatorContentType}</td
-                ><td>{n(v.views)}</td><td>{n(v.engagedViews)}</td><td
+                ><td>{videoTypes[v.creatorContentType] ?? "Nieznany"}</td><td
+                  >{n(v.views)}</td
+                ><td>{n(v.engagedViews)}</td><td
                   >{n(v.estimatedMinutesWatched)}</td
                 ><td>{n(v.averageViewDuration)}</td><td
                   >{n(v.averageViewPercentage)}</td
