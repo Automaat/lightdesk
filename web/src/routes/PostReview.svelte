@@ -18,6 +18,7 @@
     date: string;
     brief: string;
     slot: {
+      proposal?: { time: string };
       day: number;
       pillar: string;
       language: string;
@@ -62,6 +63,11 @@
     error = $state(""),
     message = $state("");
   let times = $state<Record<number, string>>({});
+  onMount(() => {
+    for (const { slot } of cards) {
+      if (slot.proposal) times[slot.day] = slot.proposal.time;
+    }
+  });
   const pad = (n: number) => String(n).padStart(2, "0");
   const date = (d: Date) =>
     [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join("-");

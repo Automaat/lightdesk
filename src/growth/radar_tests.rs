@@ -17,6 +17,28 @@ fn article(title: &str, path: &str, published: NaiveDate) -> Value {
 }
 
 #[test]
+fn legacy_titles_preserve_both_weekly_focuses_and_explicit_choice() {
+    let day = NaiveDate::from_ymd_opt(2026, 8, 1).unwrap();
+    let mut articles = json!([
+        article("Wybór zdjęć z podróży", "a", day),
+        article("Podróż w pionie", "b", day)
+    ]);
+    let focuses = |data: &Value| {
+        radar(Some(&data.to_string()), Some(day), day)
+            .trends
+            .into_iter()
+            .map(|item| item.trend.focus)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        focuses(&articles),
+        [Some(Focus::Photography), Some(Focus::Travel)]
+    );
+    articles[0]["focus"] = json!("travel");
+    assert_eq!(focuses(&articles)[0], Some(Focus::Travel));
+}
+
+#[test]
 fn research_window_and_publication_age_are_independent() {
     let start = NaiveDate::from_ymd_opt(2026, 8, 1).unwrap();
     let old = article("Fotografia", "a", start - Duration::days(90));

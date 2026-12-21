@@ -3,7 +3,10 @@ use super::{
     curation::{self, Item},
     json,
 };
-use chrono::{Datelike, NaiveDate, Weekday};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, Weekday};
+mod automatic;
+#[cfg(test)]
+mod tests;
 use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -35,6 +38,8 @@ struct Settings {
 
 #[derive(Serialize, Deserialize)]
 struct Slot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proposal: Option<automatic::Proposal>,
     day: u8,
     pillar: String,
     goal: Goal,
@@ -60,6 +65,14 @@ pub(super) struct Request {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Change {
+    Decide {
+        day: u8,
+        accepted: bool,
+    },
+    Time {
+        day: u8,
+        time: String,
+    },
     Generate {
         settings: Settings,
     },
@@ -248,6 +261,7 @@ impl Pool {
                 });
             if let Some(a) = best {
                 slots.push(Slot {
+                    proposal: None,
                     day: ((2 * i + 1) * 7 / (2 * count)) as u8,
                     pillar: pillar.clone(),
                     goal,
@@ -270,6 +284,8 @@ impl Draft {
     fn edit(&mut self, change: Change, pool: &Pool) -> Result<(), Error> {
         let day = match &change {
             Change::Move { day, .. }
+            | Change::Decide { day, .. }
+            | Change::Time { day, .. }
             | Change::Replace { day, .. }
             | Change::Language { day, .. }
             | Change::Remove { day } => *day,
@@ -281,12 +297,30 @@ impl Draft {
             .position(|s| s.day == day)
             .ok_or(Error::Plan)?;
         match change {
+            Change::Decide { accepted, .. } => {
+                self.slots[idx]
+                    .proposal
+                    .as_mut()
+                    .ok_or(Error::Plan)?
+                    .accepted = accepted;
+                return Ok(());
+            }
+            Change::Time { time, .. } => {
+                let parsed =
+                    chrono::NaiveTime::parse_from_str(&time, "%H:%M").map_err(|_| Error::Plan)?;
+                if parsed.format("%H:%M").to_string() != time {
+                    return Err(Error::Plan);
+                }
+                self.slots[idx].proposal.as_mut().ok_or(Error::Plan)?.time = time;
+            }
             Change::Move { to, .. } if to < 7 => {
                 if let Some(other) = self.slots.iter_mut().find(|s| s.day == to) {
                     other.day = day;
+                    if let Some(p) = &mut other.proposal {
+                        p.accepted = false;
+                    }
                 }
                 self.slots[idx].day = to;
-                self.slots.sort_by_key(|s| s.day);
             }
             Change::Replace {
                 asset, revision, ..
@@ -302,13 +336,21 @@ impl Draft {
                     return Err(Error::Plan);
                 }
                 self.slots[idx].choose(a);
+                if let Some(p) = &mut self.slots[idx].proposal {
+                    p.format = automatic::format_for(a);
+                }
             }
             Change::Language { language, .. } => self.slots[idx].language = language,
-            Change::Remove { .. } if self.slots.len() > 1 => {
+            Change::Remove { .. } if self.slots.len() > 1 || self.slots[idx].proposal.is_some() => {
                 self.slots.remove(idx);
+                return Ok(());
             }
             _ => return Err(Error::Plan),
         }
+        if let Some(p) = &mut self.slots[idx].proposal {
+            p.accepted = false;
+        }
+        self.slots.sort_by_key(|s| s.day);
         Ok(())
     }
 }
@@ -376,7 +418,10 @@ impl Plan {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        let ready = !cards.is_empty() && cards.iter().all(|c| c["ready"] == true);
+        let ready = !cards.is_empty()
+            && cards
+                .iter()
+                .all(|c| c["ready"] == true && c["slot"]["proposal"]["accepted"] != false);
         let approved = ready && self.approval.as_ref() == Some(&fingerprint);
         let choices: Vec<_> = pool
             .items
@@ -420,7 +465,7 @@ pub(super) async fn read(
     scope: Scope,
     Path(week): Path<NaiveDate>,
 ) -> Reply {
-    access(app, scope, week, None).await
+    access(app, scope, week, None, None).await
 }
 
 pub(super) async fn update(
@@ -429,23 +474,47 @@ pub(super) async fn update(
     Path(week): Path<NaiveDate>,
     Json(req): Json<Request>,
 ) -> Reply {
-    access(app, scope, week, Some(req)).await
+    access(app, scope, week, Some(req), None).await
 }
 
-async fn access(app: App, scope: Scope, week: NaiveDate, request: Option<Request>) -> Reply {
+pub(super) async fn prepare(State(app): State<App>, scope: Scope) -> Reply {
+    if scope.0.is_none() {
+        return Ok(Json(json!({"week":null})));
+    }
+    let now = chrono::Local::now().naive_local();
+    access(app, scope, automatic::monday(now), None, Some(now)).await
+}
+
+async fn access(
+    app: App,
+    scope: Scope,
+    week: NaiveDate,
+    request: Option<Request>,
+    prepare: Option<NaiveDateTime>,
+) -> Reply {
     if week.weekday() != Weekday::Mon || !(2000..=2100).contains(&week.year()) {
         return Err(Error::Plan);
     }
     let cfg = scope.0.ok_or(Error::Archive)?;
-    let _guard = request.as_ref().map(|_| app.guard()).transpose()?;
+    let writing = request.is_some() || prepare.is_some();
+    let _guard = if prepare.is_some() {
+        Some(app.sync.clone().lock_owned().await)
+    } else {
+        request.as_ref().map(|_| app.guard()).transpose()?
+    };
     let trips: Vec<_> = cfg.trips.iter().copied().collect();
     let mut db = app.connect().await?;
     let tx = db
         .build_transaction()
-        .read_only(request.is_none())
+        .read_only(!writing)
         .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
         .start()
         .await?;
+    if writing {
+        // Take the calendar writer lock before the repeatable-read snapshot.
+        tx.batch_execute("LOCK TABLE weekly_plans IN SHARE ROW EXCLUSIVE MODE")
+            .await?;
+    }
     let rows = tx
         .query(
             "SELECT monday,version::text,draft,approval,trips <@ $3 FROM weekly_plans
@@ -476,17 +545,38 @@ async fn access(app: App, scope: Scope, week: NaiveDate, request: Option<Request
             prior.extend(draft.slots);
         }
     }
+    if prepare.is_some() && plan.draft.is_some() {
+        return Ok(Json(json!({"week":week,"created":false})));
+    }
     let pool = Pool {
         items: curation::candidates(&tx, &cfg.library, &trips).await?,
         prior,
         previous_settings,
     };
-    if let Some(req) = request {
-        plan.apply(req, &pool, week)?;
+    if writing {
+        let occupied = automatic::occupied(&tx, week, &cfg.library).await?;
+        if let Some(now) = prepare {
+            let ideas = crate::experiments::strategy::weekly(&tx).await?;
+            let draft = automatic::generate(&pool, now, &occupied, &ideas);
+            if draft.slots.is_empty() {
+                return Ok(Json(json!({"week":week,"created":false})));
+            }
+            plan.draft = Some(draft);
+        } else if let Some(req) = request {
+            plan.apply(req, &pool, week)?;
+        }
         let draft = plan.draft.as_ref().ok_or(Error::Plan)?;
+        if draft.slots.iter().any(|s| {
+            s.proposal
+                .as_ref()
+                .is_some_and(|p| occupied.contains(&(s.day, p.time.clone())))
+        }) {
+            return Err(Error::PlanChanged);
+        }
         let owners: BTreeSet<_> = draft
             .slots
             .iter()
+            .filter(|s| !s.trip.is_empty())
             .map(|s| s.trip.parse::<i64>().map_err(|_| Error::Plan))
             .collect::<Result<_, _>>()?;
         let owners: Vec<_> = owners.into_iter().collect();
@@ -510,7 +600,14 @@ async fn access(app: App, scope: Scope, week: NaiveDate, request: Option<Request
             .ok_or(Error::PlanChanged)?
             .get(0);
     }
+    if prepare.is_some() {
+        tx.commit().await?;
+        return Ok(Json(json!({"week":week,"created":true})));
+    }
     let mut response = plan.present(week, &pool);
+    if let Some(cards) = response["cards"].as_array_mut() {
+        automatic::describe(&tx, cards, &pool, week).await?;
+    }
     // Advice is separate from the approval fingerprint and never edits a saved plan.
     let today = chrono::Utc::now().date_naive();
     if plan.draft.is_some()

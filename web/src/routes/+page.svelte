@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { localDay, monday } from "./content";
+  import { request as localRequest } from "./request";
   import "./desk.css";
   import Operations from "./Operations.svelte";
   import Editions from "./Editions.svelte";
@@ -28,6 +30,21 @@
     portfolio = "campaigns";
   }
   let planWeek = $state("");
+  let prepared = $state("");
+  let preparing = false;
+  async function prepareWeek() {
+    const week = monday(localDay(new Date()));
+    if (preparing || prepared === week) return;
+    preparing = true;
+    try {
+      await localRequest("/api/plan/prepare", {});
+      prepared = week;
+    } catch {
+      // Retry transient failures on the next visible tick.
+    } finally {
+      preparing = false;
+    }
+  }
   let inspect = $state<{ trip: string; asset: string }>();
   const headings = {
     youtube: ["YouTube / Analityka", "Kanał i filmy"],
@@ -266,7 +283,9 @@
           "Nie udało się połączyć. Sprawdź uprawnienia i ponów logowanie.";
     });
     void checkInbox();
+    void prepareWeek();
     const timer = setInterval(() => {
+      if (!document.hidden) void prepareWeek();
       if (!document.hidden) void checkInbox();
       if (!busy && !document.hidden && account?.scheduled)
         void request("report", undefined, true);
@@ -511,6 +530,11 @@
     {:else if view === "content"}
       {#key account?.connected}<Content
           connected={!!account?.connected}
+          openPlan={(date) => {
+            planWeek = date;
+            view = "plan";
+          }}
+          {prepared}
         />{/key}
     {:else if view === "plan"}
       <Planner

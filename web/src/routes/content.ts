@@ -123,9 +123,13 @@ export function proposeWeek(
   board: Board,
   week: string,
   today: string,
+  reserved: string[] = [],
 ): Draft[] {
   const days = Array.from({ length: 7 }, (_, i) => shift(week, i)).filter(
-    (day) => day > today && !board.drafts.some((d) => d.day === day),
+    (day) =>
+      day > today &&
+      !reserved.includes(day) &&
+      !board.drafts.some((d) => d.day === day),
   );
   const order =
     days.length >= 5

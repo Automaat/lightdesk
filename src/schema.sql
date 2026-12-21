@@ -234,6 +234,11 @@ CREATE TABLE IF NOT EXISTS weekly_plans (
   PRIMARY KEY (library, monday)
 );
 
+CREATE OR REPLACE VIEW editorial_slots AS
+  SELECT library,monday+(s->>'day')::int AS day,s->'proposal'->>'time' AS slot
+  FROM weekly_plans CROSS JOIN LATERAL jsonb_array_elements(draft::jsonb->'slots') s
+  WHERE s->'proposal'->>'time' IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS creative_versions (
   library text NOT NULL,
   monday date NOT NULL,

@@ -1,5 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import {
+    formats as postFormats,
+    type Kind,
+    monday,
+    localDay,
+  } from "./content";
+  import { request } from "./request";
   import { factors, metrics, formats, format, type Hint } from "./experiments";
   import Creative from "./Creative.svelte";
   import CopyEditor from "./CopyEditor.svelte";
@@ -35,12 +42,15 @@
     used: boolean;
   };
   type Slot = Ref & {
+    proposal?: { time: string; format: Kind; accepted: boolean };
     day: number;
     goal: Goal;
     pillar: string;
     language: string;
   };
   type Card = {
+    reason?: string;
+    preview?: boolean;
     slot: Slot;
     date: string;
     brief: string;
@@ -134,6 +144,9 @@
       week = date;
     }
     try {
+      if (!change && date === monday(localDay(new Date()))) {
+        await request("/api/plan/prepare", {});
+      }
       const res = await fetch(
         "/api/plan/" + week,
         change
@@ -166,12 +179,16 @@
     }
   }
   onMount(() => {
-    const today = new Date();
-    const date = new Date(
-      Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()),
-    );
-    currentWeek = shift(iso(date), -((date.getUTCDay() + 6) % 7));
-    if (!week) week = shift(currentWeek, 7);
+    currentWeek = monday(localDay(new Date()));
+    if (!week) week = currentWeek;
+    const boundary = setInterval(() => {
+      const next = monday(localDay(new Date()));
+      if (!busy && !deciding && next !== currentWeek) {
+        const follow = week === currentWeek && !reviewing && !picker?.open;
+        currentWeek = next;
+        if (connected && follow) void load(next);
+      }
+    }, 60000);
     void fetch("/api/archive")
       .then(async (r) => {
         if (!r.ok) throw Error();
@@ -179,6 +196,7 @@
         if (connected) await load(week);
       })
       .catch(() => (error = "Nie udało się odczytać archiwum."));
+    return () => clearInterval(boundary);
   });
   function generate() {
     if (
@@ -249,6 +267,17 @@
     {#if busy}<p role="status">Aktualizuję tydzień…</p>{/if}
     {#if data}
       {@const plan = data}
+      {#if plan.cards.some((c) => c.slot.proposal)}
+        <p class="banner">
+          Propozycje na ten tydzień · godziny lokalne. Akceptacja dotyczy tylko
+          przygotowania. Edycja wymaga ponownej akceptacji.
+        </p>
+      {:else if plan.version && !plan.cards.length}
+        <p class="banner">
+          Odrzucono wszystkie propozycje. Tydzień pozostanie pusty do czasu
+          ręcznej zmiany.
+        </p>
+      {/if}
       {#if !plan.choices.length && !plan.cards.length}
         <p class="banner">
           Brak propozycji. W archiwum pobierz wyjazd i sprawdź dostępność
@@ -355,24 +384,36 @@
                 aria-label={days[s.day] + " · " + s.pillar}
               >
                 <div class="entry">
-                  {#if card.kind}<button
+                  {#if card.kind && card.preview !== false}<button
                       class="photo"
                       aria-label={"Otwórz w archiwum #" + s.asset}
                       disabled={busy}
                       onclick={() => review(s)}
                       ><img alt="" src={preview(s)} /></button
-                    >{:else}<span class="photo missing">Brak wersji</span>{/if}
+                    >{:else}<span class="photo missing"
+                      >{card.kind ? "Brak podglądu" : "Brak materiału"}</span
+                    >{/if}
                   <div>
-                    <small>{days[s.day]} · {display(card.date)}</small>
+                    <small
+                      >{days[s.day]} · {display(card.date)}
+                      {s.proposal?.time ?? ""}</small
+                    >
                     <h2>{s.pillar}</h2>
                     <strong
-                      >{goals[s.goal]} · {card.kind ? kind(card.kind) : "Brak"} ·
+                      >{goals[s.goal]} · {s.proposal
+                        ? postFormats[s.proposal.format]
+                        : card.kind
+                          ? kind(card.kind)
+                          : "Brak"} ·
                       {s.language.toUpperCase()}</strong
                     >
-                    <div class="foot">Wyjazd #{s.trip} · Kadr #{s.asset}</div>
+                    {#if s.asset}<div class="foot">
+                        Wyjazd #{s.trip} · Kadr #{s.asset}
+                      </div>{/if}
                   </div>
                 </div>
                 <p>{card.brief}</p>
+                {#if card.reason}<p class="learning">{card.reason}</p>{/if}
                 {#if card.suggestion}
                   {@const hint = card.suggestion}
                   <div class="learning">
@@ -402,6 +443,34 @@
                       >{/if}
                   </div>{/if}
                 <div class="controls">
+                  {#if s.proposal}
+                    {@const proposal = s.proposal}
+                    <label
+                      >Godzina lokalna<input
+                        type="time"
+                        value={proposal.time}
+                        disabled={busy}
+                        onchange={(e) => {
+                          const time = e.currentTarget.value;
+                          e.currentTarget.value = proposal.time;
+                          if (time) edit({ action: "time", day: s.day, time });
+                        }}
+                      /></label
+                    >
+                    <button
+                      disabled={busy}
+                      aria-pressed={proposal.accepted}
+                      onclick={() =>
+                        edit({
+                          action: "decide",
+                          day: s.day,
+                          accepted: !proposal.accepted,
+                        })}
+                      >{proposal.accepted
+                        ? "Cofnij akceptację propozycji"
+                        : "Akceptuj propozycję"}</button
+                    >
+                  {/if}
                   <select
                     aria-label={"Dzień dla #" + s.asset}
                     value={s.day}
@@ -436,10 +505,10 @@
                       picker.showModal();
                     }}>Wymień</button
                   >
-                  {#if plan.cards.length > 1}<button
+                  {#if plan.cards.length > 1 || s.proposal}<button
                       disabled={busy}
                       onclick={() => edit({ action: "remove", day: s.day })}
-                      >Usuń z planu</button
+                      >{s.proposal ? "Odrzuć" : "Usuń z planu"}</button
                     >{/if}
                 </div>
                 {#if plan.approved}
@@ -472,8 +541,8 @@
                   ? "Plan zatwierdzony do dalszej pracy."
                   : plan.ready
                     ? "Sprawdź tematy i daty przed zatwierdzeniem."
-                    : "Sprawdź prawa lub wymień niedostępne materiały."} Zatwierdzenie
-                nie publikuje postów.
+                    : "Zaakceptuj propozycje, sprawdź prawa i uzupełnij materiały."}
+                Zatwierdzenie nie publikuje postów.
               </p>
             </div>
           {/if}

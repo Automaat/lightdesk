@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 mod radar_tests;
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Focus {
     Photography,
@@ -261,7 +261,7 @@ fn title_focus(title: &str) -> Option<Focus> {
             if ["fotograf", "photograph", "zdjęci", "obiektyw"]
                 .iter()
                 .any(|s| word.starts_with(s))
-                || matches!(word, "photo" | "photos" | "portrait" | "exif")
+                || matches!(word, "zdjęć" | "photo" | "photos" | "portrait" | "exif")
             {
                 Some(Focus::Photography)
             } else if ["podróż", "wypraw", "wyciecz"]

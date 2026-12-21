@@ -300,7 +300,35 @@ pub(crate) async fn read(app: &App) -> Result<Report, Error> {
         .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
         .start()
         .await?;
-    let posts = latest_in(&tx).await?;
+    let mut report = instagram(&tx).await?;
+    tx.commit().await?;
+    report.youtube = youtube(app).await?;
+    Ok(report)
+}
+
+pub(crate) struct Suggestion {
+    pub format: String,
+    pub reason: String,
+}
+
+pub(crate) async fn weekly(tx: &tokio_postgres::Transaction<'_>) -> Result<Vec<Suggestion>, Error> {
+    let mut ideas = instagram(tx).await?.ideas;
+    ideas.sort_by_key(|idea| idea.untrusted_trend.is_none());
+    Ok(ideas
+        .into_iter()
+        .map(|idea| Suggestion {
+            format: idea.design.format,
+            reason: if idea.untrusted_trend.is_some() {
+                format!("Radar · {}", idea.observation)
+            } else {
+                format!("Hipoteza z historii konta · {}", idea.design.hypothesis)
+            },
+        })
+        .collect())
+}
+
+async fn instagram(tx: &tokio_postgres::Transaction<'_>) -> Result<Report, Error> {
+    let posts = latest_in(tx).await?;
     let mut ideas = Vec::new();
     let mut reference = None;
     let mut state = "insufficient";
@@ -313,11 +341,11 @@ pub(crate) async fn read(app: &App) -> Result<Report, Error> {
             .await?;
         let (source, idea) = from_history(post, topic.as_ref().map(|r| r.get(0)), &posts);
         reference = Some(source);
-        let tests = results(&tx).await?;
+        let tests = results(tx).await?;
         if let Some(retest) = tests.iter().find_map(repeat) {
             ideas.push(retest);
         }
-        if let Some((format, up, observation)) = audit::saves_signal(&tx).await? {
+        if let Some((format, up, observation)) = audit::saves_signal(tx).await? {
             ideas.push(proposal(
                 &format,
                 if up { Factor::Series } else { Factor::Exif },
@@ -342,9 +370,8 @@ pub(crate) async fn read(app: &App) -> Result<Report, Error> {
         }
         ideas.push(idea);
     }
-    let radar = growth::research(&tx).await?;
+    let radar = growth::research(tx).await?;
     ideas.extend(from_radar(radar.trends));
-    tx.commit().await?;
     Ok(Report {
         version: 1,
         state,
@@ -352,6 +379,6 @@ pub(crate) async fn read(app: &App) -> Result<Report, Error> {
         update: radar.update,
         ideas,
         protocol: "Instagram · dla każdej hipotezy przygotuj po 3 nowe publikacje na wariant. Zmieniaj tylko wskazany czynnik, naprzemiennie A/B. Porównaj mediany po 7 dniach (±12 h), bez promocji. Zapisy, udostępnienia i obserwacje na 1000 odbiorców, oglądanie w sekundach na odbiorcę.",
-        youtube: youtube(app).await?,
+        youtube: None,
     })
 }
