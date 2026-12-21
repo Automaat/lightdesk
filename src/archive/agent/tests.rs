@@ -7,6 +7,41 @@ use serde_json::json;
 
 mod outcomes;
 
+pub(crate) async fn check_prepared(app: &App, cfg: &Config, monday: NaiveDate, version: &str) {
+    let cfg = cfg.clone();
+    let agent = Agent::new(app.clone(), move || Some(cfg.clone()));
+    let http = weekly_response(agent.clone(), monday.to_string())
+        .await
+        .unwrap()
+        .0;
+    let mcp = agent
+        .weekly_plan(Parameters(Week {
+            monday: monday.to_string(),
+        }))
+        .await
+        .unwrap()
+        .0;
+    let bytes = serde_json::to_vec(&mcp).unwrap();
+    assert_eq!(serde_json::to_vec(&http).unwrap(), bytes);
+    assert!(bytes.len() <= MAX_BYTES);
+    let response = String::from_utf8(bytes).unwrap();
+    for field in [
+        "licensed_sha256",
+        "mp3",
+        "binding",
+        "account",
+        "synthetic voice",
+        "expected",
+    ] {
+        assert!(!response.contains(field));
+    }
+    let prepared = mcp.days[0].prepared.as_ref().unwrap();
+    assert_eq!(prepared.order, ["2", "1"]);
+    assert_eq!(prepared.version, version);
+    assert_eq!(prepared.cover, 0);
+    assert!(prepared.caption_saved && prepared.caption_approved && prepared.audio.is_none());
+}
+
 #[test]
 fn only_typed_reads() {
     let tools = Agent::tool_router().list_all();

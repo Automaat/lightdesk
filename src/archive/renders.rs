@@ -1,3 +1,4 @@
+mod audio;
 mod engine;
 #[cfg(test)]
 mod tests;
@@ -56,6 +57,10 @@ struct Request {
     kind: Kind,
     focus: u8,
     order: Vec<Reference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cover: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio: Option<audio::Choice>,
 }
 
 #[derive(Serialize)]
@@ -127,7 +132,10 @@ impl Job {
             Kind::Makingof => count >= 2 && photos == 1 && sources[count - 1].kind != "video",
             Kind::Story | Kind::Reel => true,
         };
-        if !valid
+        let album = matches!(request.kind, Kind::Still | Kind::Carousel);
+        if album != request.audio.is_none()
+            || request.cover.is_some_and(|index| album || index >= count)
+            || !valid
             || !request
                 .order
                 .iter()
@@ -212,11 +220,12 @@ async fn create(
     scope: Scope,
     Path(week): Path<NaiveDate>,
     engine: Renderer,
-    Json(request): Json<Request>,
+    Json(mut request): Json<Request>,
 ) -> Reply {
     let engine = engine.0.ok_or(Error::Render)?;
     let guard = RENDER.try_lock().map_err(|_| Error::Busy)?;
     let (cfg, plan) = context(&app, scope.clone(), week).await?;
+    let music = audio::take_music(&mut request.audio)?;
     let job = Job::new(week, &plan, request.clone())?;
     let key = job.key(&cfg.library);
     if let Some(row) = app
@@ -228,14 +237,16 @@ async fn create(
         )
         .await?
     {
-        return Ok(Json(
-            json!({"version":row.get::<_,String>(0),"reused":true}),
-        ));
+        let version: String = row.get(0);
+        if !intact(&app.connect().await?, &version).await? {
+            return Err(Error::PlanChanged);
+        }
+        return Ok(Json(json!({"version":version,"reused":true})));
     }
     let inputs = cfg.clone();
     let files = tokio::task::spawn_blocking(move || {
         let _guard = guard;
-        engine.render(&inputs, &job)
+        engine.render(&inputs, &job, music.as_deref())
     })
     .await
     .map_err(|_| Error::Render)?
@@ -253,9 +264,22 @@ async fn create(
 pub(super) fn version_id(key: &str, files: &Files) -> String {
     let manifest: Vec<_> = files
         .iter()
-        .map(|(name, data)| (name, hash(data)))
+        .map(|(name, data)| (name.as_str(), hash(data)))
         .collect();
+    manifest_id(key, &manifest)
+}
+
+fn manifest_id(key: &str, manifest: &[(&str, String)]) -> String {
     hash(&serde_json::to_vec(&(key, manifest)).unwrap())
+}
+
+pub(super) async fn intact(db: &tokio_postgres::Client, version: &str) -> Result<bool, Error> {
+    let rows = db.query("SELECT job,name,encode(sha256(bytes),'hex') FROM creative_versions JOIN creative_files USING(version) WHERE version=$1 ORDER BY name COLLATE \"C\"", &[&version]).await?;
+    let Some(first) = rows.first() else {
+        return Ok(false);
+    };
+    let manifest: Vec<_> = rows.iter().map(|r| (r.get(1), r.get(2))).collect();
+    Ok(manifest_id(first.get(0), &manifest) == version)
 }
 
 async fn store(
@@ -328,6 +352,9 @@ async fn select(
         .iter()
         .find(|r| r["version"] == id)
         .ok_or(Error::PlanChanged)?;
+    if !intact(&app.connect().await?, &id).await? {
+        return Err(Error::PlanChanged);
+    }
     let day = &row["request"]["day"];
     let chosen = rows
         .iter()
@@ -429,7 +456,7 @@ async fn file(
         .await?
         .ok_or(Error::Stale)?
         .get(0);
-    let mime = if name == "preview.mp4" {
+    let mime = if name.ends_with(".mp4") {
         "video/mp4"
     } else {
         "image/jpeg"

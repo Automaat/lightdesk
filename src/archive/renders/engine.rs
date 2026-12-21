@@ -43,7 +43,16 @@ impl Engine {
         Ok(Some(engine))
     }
 
-    fn run(&self, dir: &Path, mut cmd: Command) -> Result<()> {
+    pub(super) fn run(&self, dir: &Path, cmd: Command) -> Result<()> {
+        self.run_with_output(dir, cmd, Stdio::null())
+    }
+
+    pub(super) fn run_with_output(
+        &self,
+        dir: &Path,
+        mut cmd: Command,
+        output: Stdio,
+    ) -> Result<()> {
         let path = std::env::join_paths([
             self.tools.as_path(),
             Path::new("/usr/bin"),
@@ -55,7 +64,7 @@ impl Engine {
             .env("TMPDIR", dir)
             .current_dir(dir)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(output)
             .stderr(Stdio::null())
             .spawn()?;
         let start = Instant::now();
@@ -109,7 +118,7 @@ impl Engine {
         Ok(bytes)
     }
 
-    pub(super) fn render(&self, cfg: &Config, job: &Job) -> Result<Files> {
+    pub(super) fn render(&self, cfg: &Config, job: &Job, music: Option<&[u8]>) -> Result<Files> {
         ensure!(
             self.cache.canonicalize()? == self.cache && self.cache.is_dir(),
             "unexpected cache"
@@ -208,43 +217,13 @@ impl Engine {
             .arg(&out)
             .arg("--hd");
         self.run(&dir, command)?;
-        let mut video = out.join("vertical.mp4");
-        if !matches!(spec.kind, Kind::Still | Kind::Carousel) {
-            // Make the platform-compatible MP4 before hashing and human review.
-            let dest = dir.join("delivery.mp4");
-            let mut cmd = Command::new(self.tools.join("ffmpeg"));
-            cmd.arg("-i")
-                .arg(&video)
-                .args([
-                    "-map",
-                    "0:v:0",
-                    "-map",
-                    "0:a:0?",
-                    "-c:v",
-                    "copy",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "128k",
-                    "-movflags",
-                    "+faststart",
-                    "-use_editlist",
-                    "0",
-                ])
-                .arg(&dest);
-            self.run(&dir, cmd)?;
-            video = dest;
-        }
-        let mp4 = bounded(&video, 96 * MIB)?;
-        ensure!(mp4.get(4..8) == Some(b"ftyp"), "invalid preview");
-        let mut files = Files::new();
-        files.insert("preview.mp4".into(), mp4);
+        let mut files = self.videos(&dir, &out.join("vertical.mp4"), spec.audio.as_ref(), music)?;
         let album = matches!(spec.kind, Kind::Still | Kind::Carousel);
-        let cover = if spec.kind == Kind::Makingof {
-            paths.last().unwrap()
+        let cover = &paths[spec.cover.unwrap_or(if spec.kind == Kind::Makingof {
+            paths.len() - 1
         } else {
-            &paths[0]
-        };
+            0
+        })];
         for (i, path) in paths.iter().enumerate() {
             if !album && i > 0 {
                 break;
@@ -270,7 +249,7 @@ impl Engine {
     }
 }
 
-fn bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let meta = path.symlink_metadata()?;
     ensure!(meta.is_file() && meta.len() <= limit, "invalid artifact");
     Ok(fs::read(path)?)

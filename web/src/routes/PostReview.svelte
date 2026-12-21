@@ -17,6 +17,7 @@
   type Card = {
     date: string;
     brief: string;
+    reason?: string;
     slot: {
       proposal?: { time: string };
       day: number;
@@ -32,6 +33,8 @@
     plan: string;
     expected: string;
     creative: string | null;
+    audio: "music" | "silent" | null;
+    intact: boolean;
     channel: keyof typeof channels | null;
     text: { hook: string; caption: string; cta: string; alt: string[] } | null;
     count: number;
@@ -276,17 +279,27 @@
             {:else}
               <video
                 playsinline
-                muted
+                muted={item.audio !== "music"}
                 controls
                 preload="none"
-                aria-label={"Podgląd · " + slot.pillar}
+                aria-label={"Film końcowy · " + slot.pillar}
                 poster={base + "cover.jpg"}
-                src={base + "preview.mp4"}
+                src={base + "final.mp4"}
               ></video>
             {/if}
           </div>
           <div>
-            <h2>{slot.pillar}</h2>
+            <h2>{slot.pillar} {slot.proposal?.time ?? ""}</h2>
+            {#if card.reason}<p>{card.reason}</p>{/if}
+            {#if !item.creative}<p class="foot">Przygotuj i wybierz wariant.</p>
+            {:else if !item.intact}<p class="error">
+                Pliki uległy zmianie. Przygotuj inny wariant.
+              </p>
+            {:else if item.audio}<p>
+                Film końcowy · {item.audio === "music"
+                  ? "zweryfikowana muzyka"
+                  : "świadoma cisza"}
+              </p>{/if}
             <strong
               >{item.channel
                 ? channels[item.channel]
@@ -372,7 +385,7 @@
                   >
                 {/each}
               {:else}
-                <a download="video.mp4" href={base + "preview.mp4"}>Film ↓</a>
+                <a download="video.mp4" href={base + "final.mp4"}>Film ↓</a>
                 <a download="cover.jpg" href={base + "cover.jpg"}>Okładka ↓</a>
               {/if}
               <a
@@ -433,8 +446,8 @@
               tekstu i naklejek.
             </p>
           {:else if item.channel === "reels"}<p class="foot">
-              Rolka zawiera film bez dźwięku, okładkę i podpis. Opisy
-              alternatywne pozostaną lokalne.
+              Rolka zawiera film końcowy, okładkę i podpis. Opisy alternatywne
+              pozostaną lokalne.
             </p>{/if}
           {#if entries.some( (j) => ["blocked", "cancelled"].includes(j.phase) )}<p
               class="foot"

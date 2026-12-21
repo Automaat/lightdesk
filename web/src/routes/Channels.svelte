@@ -288,11 +288,11 @@
             <img alt={m.alt} src={"data:image/jpeg;base64," + preview.image} />
             {#if m.video}<video
                 controls
-                muted
+                muted={feed}
                 playsinline
                 preload="metadata"
                 aria-label="Film do eksportu"
-                src={base + "preview.mp4"}
+                src={base + (feed ? "preview.mp4" : "final.mp4")}
               ></video>{/if}
           </div>
           <p>
@@ -304,8 +304,10 @@
           <p>{m.credit}</p>
           {#if m.link}<p>{m.link}</p>{/if}
           {#if video}<p>
-              Gotowy montaż 9:16 z Cinebase. Sprawdź każdy kadr. Dźwięk dodasz
-              osobno w aplikacji.
+              {feed
+                ? "Niemy pokaz slajdów."
+                : "Film końcowy z wybranym dźwiękiem lub ciszą."} Sprawdź kadry i
+              prawa dla tego kanału.
             </p>{/if}
           {#if channel === "newsletter"}<p>
               HTML odwołuje się do lokalnego zdjęcia. Przed wysyłką wgraj je u

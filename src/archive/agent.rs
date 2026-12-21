@@ -199,7 +199,19 @@ struct Alternative {
 }
 
 #[derive(Serialize, JsonSchema)]
+struct Prepared {
+    version: String,
+    format: String,
+    order: Vec<String>,
+    cover: usize,
+    audio: Option<String>,
+    caption_saved: bool,
+    caption_approved: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
 struct Card {
+    prepared: Option<Prepared>,
     date: String,
     ready: bool,
     proposal: Option<Slot>,
@@ -419,9 +431,14 @@ impl Agent {
     async fn plan(&self, args: Week) -> Result<Plan, Error> {
         let week = week_start(&args.monday).ok_or(Error::PlanWeek)?;
         let scope = Extension((self.config)().map(Arc::new));
-        let plan = planner::read(State(self.read.clone()), scope, Path(week))
+        let plan = planner::read(State(self.read.clone()), scope.clone(), Path(week))
             .await?
             .0;
+        let board = if plan["approved"] == true {
+            super::copy::reviewed(&self.read, scope, week).await?
+        } else {
+            serde_json::Value::Null
+        };
         let mut days = Vec::new();
         for c in plan["cards"].as_array().ok_or(Error::Plan)? {
             let proposal = if c["kind"].is_null() {
@@ -432,7 +449,30 @@ impl Agent {
                 slot.untrusted_pillar = label(&slot.untrusted_pillar);
                 Some(slot)
             };
+            let prepared = board["cards"]
+                .as_array()
+                .and_then(|cards| {
+                    cards.iter().find(|r| {
+                        r["plan"] == plan["version"]
+                            && r["day"] == c["slot"]["day"]
+                            && r["intact"] == true
+                    })
+                })
+                .map(|r| -> Result<Prepared, Error> {
+                    Ok(Prepared {
+                        version: r["creative"].as_str().ok_or(Error::Plan)?.to_owned(),
+                        format: r["format"].as_str().ok_or(Error::Plan)?.to_owned(),
+                        order: serde_json::from_value(r["order"].clone())
+                            .map_err(|_| Error::Plan)?,
+                        cover: r["cover"].as_u64().ok_or(Error::Plan)? as usize,
+                        audio: r["audio"].as_str().map(String::from),
+                        caption_saved: r["text"].is_object(),
+                        caption_approved: r["copyApproved"] == true,
+                    })
+                })
+                .transpose()?;
             days.push(Card {
+                prepared,
                 date: c["date"].as_str().ok_or(Error::Plan)?.into(),
                 ready: c["ready"] == true,
                 kind: c["kind"].as_str().map(String::from),
