@@ -117,6 +117,7 @@
           <label
             >Czas publikacji <input
               type="datetime-local"
+              step="1"
               bind:value={dates[item.receipt]}
             /></label
           >

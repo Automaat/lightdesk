@@ -111,17 +111,17 @@ try {
     .filter((c) => c.kind !== "video")
     .map(({ asset, revision }) => ({ asset, revision }));
   assert.equal(refs.length, 2);
-  const render = async (kind, order, extra = {}) => {
+  const render = async (kind, order, extra = {}, target = day) => {
     const { version } = await api(base + "/renders", {
       version: approved.version,
-      day,
+      day: target,
       kind,
       focus: 50,
       order,
       ...extra,
     });
     const current = (await api(base + "/renders")).versions.find(
-      (v) => v.chosen && v.request.day === day,
+      (v) => v.chosen && v.request.day === target,
     );
     await api(base + "/renders/" + version, {
       expected: current?.version ?? "",
@@ -201,9 +201,9 @@ try {
   await shot("confirmed");
   log("manual Instagram and Shorts, confirmed");
   const copy = base + "/copy/" + day + "?language=pl";
-  const approveCopy = async (caption) => {
-    const { binding, version, facts } = await api(copy);
-    await api(copy, {
+  const approveCopy = async (caption, path = copy) => {
+    const { binding, version, facts } = await api(path);
+    await api(path, {
       approve: true,
       binding,
       expected: version,
@@ -223,6 +223,59 @@ try {
       },
     });
   };
+  const story = other[0];
+  const storyDay = story.slot.day;
+  const orderForStory = [
+    refs[0],
+    ...approved.choices
+      .filter((c) => c.asset === story.slot.asset && c.asset !== refs[0].asset)
+      .map(({ asset, revision }) => ({ asset, revision })),
+  ];
+  await render("story", orderForStory, { audio: { mode: "silent" } }, storyDay);
+  await approveCopy("Relacja", base + "/copy/" + storyDay + "?language=pl");
+  const storyCard = async () =>
+    (await api(base + "/review")).cards.find((c) => c.day === storyDay);
+  await api(base + "/review", {
+    action: "approve",
+    day: storyDay,
+    expected: (await storyCard()).expected,
+    at: story.date + "T16:45:00Z",
+  });
+  const storyToken = (await storyCard()).expected;
+  await api(base + "/manual", { action: "export", expected: storyToken });
+  const published = new Date().toISOString().slice(0, 19);
+  const receipt = (await results()).exports.find(
+    (e) => e.day === storyDay,
+  ).receipt;
+  for (const offset of [-120000, 120000]) {
+    await api(
+      base + "/manual",
+      {
+        action: "confirm",
+        expected: storyToken,
+        receipt,
+        media: "234",
+        published: new Date(Date.now() + offset).toISOString(),
+      },
+      422,
+    );
+  }
+  await button("Sprawdź ponownie").click();
+  await page.getByLabel("ID relacji").fill("234");
+  const clock = page.getByLabel("Czas publikacji", { exact: true });
+  await clock.fill(published);
+  assert(await clock.evaluate((i) => i.checkValidity() && i.step === "1"));
+  const confirmed = page.waitForResponse(
+    (r) => r.url() === host + base + "/manual",
+  );
+  await button("Potwierdź relację").click();
+  assert.equal((await confirmed).status(), 200);
+  const savedStory = (await results()).results.find((r) => r.day === storyDay);
+  assert.equal(
+    Date.parse(savedStory.published_at),
+    Date.parse(published + "Z"),
+  );
+  log("Story confirmed to the second, earlier and future times rejected");
   const queue = base + "/queue";
   const stale = async (name, change) => {
     await approveCopy("Podróż " + name);
