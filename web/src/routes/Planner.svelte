@@ -145,7 +145,12 @@
     }
     try {
       if (!change && date === monday(localDay(new Date()))) {
-        await request("/api/plan/prepare", {});
+        try {
+          await request("/api/plan/prepare", {});
+        } catch {
+          error =
+            "Nie udało się przygotować propozycji. Pokazuję zapisany plan. Odśwież, aby ponowić próbę.";
+        }
       }
       const res = await fetch(
         "/api/plan/" + week,

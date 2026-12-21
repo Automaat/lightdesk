@@ -497,11 +497,7 @@ async fn access(
     }
     let cfg = scope.0.ok_or(Error::Archive)?;
     let writing = request.is_some() || prepare.is_some();
-    let _guard = if prepare.is_some() {
-        Some(app.sync.clone().lock_owned().await)
-    } else {
-        request.as_ref().map(|_| app.guard()).transpose()?
-    };
+    let _guard = request.as_ref().map(|_| app.guard()).transpose()?;
     let trips: Vec<_> = cfg.trips.iter().copied().collect();
     let mut db = app.connect().await?;
     let tx = db
@@ -548,6 +544,7 @@ async fn access(
     if prepare.is_some() && plan.draft.is_some() {
         return Ok(Json(json!({"week":week,"created":false})));
     }
+    let _preparing = prepare.map(|_| app.guard()).transpose()?;
     let pool = Pool {
         items: curation::candidates(&tx, &cfg.library, &trips).await?,
         prior,

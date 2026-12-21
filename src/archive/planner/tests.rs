@@ -141,7 +141,26 @@ async fn database_snapshots_automatic_week() {
     .unwrap()
     .0;
     assert_eq!(plan["approved"], true);
-    assert_eq!(prepare().await.unwrap().0["created"], false);
+    {
+        let _sync = app.guard().unwrap();
+        let existing = tokio::time::timeout(std::time::Duration::from_secs(3), prepare())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(existing.0["created"], false);
+        let next = now + chrono::Duration::days(7);
+        assert!(matches!(
+            access(
+                app.clone(),
+                scope(1),
+                automatic::monday(next),
+                None,
+                Some(next)
+            )
+            .await,
+            Err(Error::Busy)
+        ));
+    }
     assert_eq!(read().await.unwrap().0, plan);
     assert_eq!(
         db.query_one("SELECT count(*) FROM publication_jobs", &[])

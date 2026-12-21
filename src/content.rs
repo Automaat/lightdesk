@@ -131,9 +131,11 @@ impl Draft {
 async fn change(State(app): State<App>, Json(change): Json<Change>) -> Reply {
     let mut db = app.connect().await?;
     let tx = db.transaction().await?;
+    // Match erasure's lock order. A replaced account invalidates a waiting save.
+    tx.query_opt("SELECT one FROM instagram FOR UPDATE", &[])
+        .await?
+        .ok_or(Error::ContentChanged)?;
     tx.batch_execute("LOCK TABLE weekly_plans IN SHARE ROW EXCLUSIVE MODE")
-        .await?;
-    tx.query_one("SELECT one FROM instagram FOR UPDATE", &[])
         .await?;
     let (drafts, edit) = match change {
         Change::Add { drafts } => {
