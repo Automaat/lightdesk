@@ -1,4 +1,5 @@
 use super::*;
+mod historical;
 use axum::{
     Form,
     extract::Query,
@@ -160,7 +161,7 @@ async fn report(
                 return (StatusCode::BAD_REQUEST, "Unsupported query").into_response();
             }
             assert_eq!(p["filters"], format!("video=={}", selection(mode)));
-            let film = json!([FILM, "VIDEO_ON_DEMAND", 2]);
+            let film = json!([FILM, "videoOnDemand", 2]);
             match mode {
                 SINGLE => json!([[SHORT, "SHORTS", 1]]),
                 NO_TYPE => json!([film]),
@@ -217,7 +218,7 @@ async fn service(fake: Arc<Fake>) -> Service {
         }))
         .route("/videos",get(|State(fake):State<Arc<Fake>>,Query(p):Query<Params>|async move{
             assert_eq!(p["id"],selection(fake.mode.load(Ordering::SeqCst)));
-            Json(json!({"items":p["id"].split(',').map(|id|json!({"id":id,"snippet":{"channelId":CHANNEL,"publishedAt":"2026-02-03T00:00:00Z","title":"🌅".repeat(90)}})).collect::<Vec<_>>()}))
+            Json(json!({"items":p["id"].split(',').map(|id|json!({"id":id,"status":{"privacyStatus":"public"},"snippet":{"channelId":CHANNEL,"publishedAt":"2026-02-03T00:00:00Z","title":"🌅".repeat(90)}})).collect::<Vec<_>>()}))
         })).with_state(fake)).await;
     let mut g = Google::load(client_file().path()).unwrap();
     g.data = addr.clone();
@@ -351,7 +352,7 @@ async fn database_snapshots_youtube() {
         return;
     }
     let (app, mut db, schema) = crate::archive::tests::db_fixture().await;
-    db.batch_execute("ALTER TABLE agent_reads DROP CONSTRAINT agent_reads_tools_v2; ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools CHECK(tool IN ('growth','insights'))").await.unwrap();
+    db.batch_execute("ALTER TABLE agent_reads DROP CONSTRAINT agent_reads_tools_v3; ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools_v2 CHECK(tool IN ('growth','insights'))").await.unwrap();
     db.batch_execute(include_str!("../schema.sql"))
         .await
         .unwrap();

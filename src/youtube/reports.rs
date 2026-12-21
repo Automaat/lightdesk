@@ -3,7 +3,7 @@ use crate::archive::agent::label;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, HashSet};
 
-const METRICS: &str = "views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost";
+pub(super) const METRICS: &str = "views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost";
 #[derive(Serialize, Deserialize, JsonSchema, Clone)]
 pub(crate) struct Metrics {
     views: u64,
@@ -29,15 +29,34 @@ struct RankedVideo {
 }
 
 #[derive(Deserialize)]
-struct Classification {
-    video: String,
+pub(super) struct Classification {
+    pub video: String,
     #[serde(rename = "creatorContentType")]
     kind: Option<String>,
+}
+
+pub(super) fn format_for(rows: &[Classification], video: &str) -> Option<&'static str> {
+    let mut matches = rows.iter().filter(|row| row.video == video);
+    let kind = matches.next()?.kind.as_deref()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    match kind.to_ascii_uppercase().as_str() {
+        "SHORTS" => Some("SHORTS"),
+        "VIDEOONDEMAND" | "VIDEO_ON_DEMAND" => Some("VIDEO_ON_DEMAND"),
+        "LIVESTREAM" | "LIVE_STREAM" => Some("LIVE_STREAM"),
+        "STORY" => Some("STORY"),
+        _ => None,
+    }
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone)]
 pub(crate) struct Video {
     pub video: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_ref: Option<String>,
+    #[serde(default)]
+    pub public: bool,
     #[serde(rename = "creatorContentType")]
     pub kind: String,
     pub untrusted_title: Option<String>,
@@ -81,6 +100,23 @@ pub(crate) struct Reports {
 pub(super) struct Channel {
     pub id: String,
     pub snippet: Snippet,
+    #[serde(rename = "contentDetails")]
+    pub details: Option<Details>,
+    status: Option<Status>,
+}
+#[derive(Deserialize)]
+pub(super) struct Details {
+    #[serde(rename = "relatedPlaylists")]
+    pub playlists: Playlists,
+}
+#[derive(Deserialize)]
+pub(super) struct Playlists {
+    pub uploads: String,
+}
+#[derive(Deserialize)]
+struct Status {
+    #[serde(rename = "privacyStatus")]
+    privacy: String,
 }
 #[derive(Deserialize)]
 pub(super) struct Snippet {
@@ -88,7 +124,7 @@ pub(super) struct Snippet {
     #[serde(rename = "channelId")]
     channel: Option<String>,
     #[serde(rename = "publishedAt")]
-    published: Option<chrono::DateTime<Utc>>,
+    pub published: Option<chrono::DateTime<Utc>>,
 }
 #[derive(Deserialize)]
 struct Items {
@@ -101,14 +137,14 @@ struct Column {
     name: String,
 }
 #[derive(Deserialize)]
-struct Table {
+pub(super) struct Table {
     #[serde(rename = "columnHeaders")]
     columns: Vec<Column>,
     #[serde(default)]
     rows: Vec<Vec<Value>>,
 }
 
-fn valid_id(id: &str, len: usize) -> bool {
+pub(super) fn valid_id(id: &str, len: usize) -> bool {
     id.len() == len
         && id
             .bytes()
@@ -116,7 +152,11 @@ fn valid_id(id: &str, len: usize) -> bool {
 }
 
 impl Table {
-    fn parse<T: DeserializeOwned>(self, dimensions: &str, metrics: &str) -> Result<Vec<T>, Error> {
+    pub(super) fn parse<T: DeserializeOwned>(
+        self,
+        dimensions: &str,
+        metrics: &str,
+    ) -> Result<Vec<T>, Error> {
         let names: Vec<_> = self.columns.iter().map(|c| c.name.as_str()).collect();
         let fields: Vec<_> = dimensions
             .split(',')
@@ -158,9 +198,9 @@ impl Google {
     pub(super) async fn channel(&self, access: &str) -> Result<Channel, Error> {
         let mut data: Items = get(
             self.client.get(format!("{}/channels", self.data)).query(&[
-                ("part", "snippet"),
+                ("part", "snippet,contentDetails"),
                 ("mine", "true"),
-                ("fields", "nextPageToken,items(id,snippet/title)"),
+                ("fields", "nextPageToken,items(id,snippet(title,publishedAt),contentDetails/relatedPlaylists/uploads)"),
             ]),
             access,
         )
@@ -183,9 +223,12 @@ impl Google {
     ) -> Result<(), Error> {
         let data: Items = get(
             self.client.get(format!("{}/videos", self.data)).query(&[
-                ("part", "snippet"),
+                ("part", "snippet,status"),
                 ("id", ids),
-                ("fields", "items(id,snippet(title,channelId,publishedAt))"),
+                (
+                    "fields",
+                    "items(id,snippet(title,channelId,publishedAt),status/privacyStatus)",
+                ),
             ]),
             access,
         )
@@ -194,10 +237,16 @@ impl Google {
             .items
             .into_iter()
             .filter(|c| c.snippet.channel.as_deref() == Some(channel))
-            .map(|c| (c.id, c.snippet))
+            .map(|c| {
+                (
+                    c.id,
+                    (c.snippet, c.status.is_some_and(|s| s.privacy == "public")),
+                )
+            })
             .collect();
         for v in videos {
-            if let Some(s) = items.get(&v.video) {
+            if let Some((s, public)) = items.get(&v.video) {
+                v.public = *public;
                 v.untrusted_title = Some(label(&s.title));
                 v.published_at = s.published.map(|d| d.to_rfc3339());
             }
@@ -248,17 +297,8 @@ impl Google {
             .await?;
         // Only a unique, recognized type confirms a video's format.
         for video in videos.iter_mut() {
-            let mut matches = rows.iter().filter(|row| row.video == video.video);
-            if let Some(kind) = matches.next().and_then(|row| row.kind.as_deref())
-                && matches.next().is_none()
-            {
-                let kind = kind.to_ascii_uppercase();
-                if matches!(
-                    kind.as_str(),
-                    "SHORTS" | "VIDEO_ON_DEMAND" | "LIVE_STREAM" | "STORY"
-                ) {
-                    video.kind = kind;
-                }
+            if let Some(kind) = format_for(&rows, &video.video) {
+                video.kind = kind.into();
             }
         }
         Ok(videos.iter().all(|v| v.kind != "UNSPECIFIED"))
@@ -350,6 +390,8 @@ impl Google {
             .into_iter()
             .map(|rank| Video {
                 video: rank.video,
+                video_ref: None,
+                public: false,
                 metrics: rank.metrics,
                 kind: "UNSPECIFIED".into(),
                 untrusted_title: None,

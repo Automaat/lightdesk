@@ -34,6 +34,7 @@ struct Post {
 
 #[derive(Serialize, JsonSchema)]
 struct Youtube {
+    history: &'static str,
     source: &'static str,
     period: &'static str,
     definitions: &'static str,
@@ -77,9 +78,41 @@ pub(crate) async fn read(app: &App) -> Result<Planning, Error> {
             .videos
             .sort_by_key(|v| (focus != Some(&v.video), !links.contains_key(&v.video)));
         report.videos.truncate(5);
-        for video in &report.videos {
+        for video in &mut report.videos {
+            let original = video.video.clone();
+            let metadata = tx
+                .query_opt(
+                    "SELECT ref, coalesce(j.items[1]::jsonb->>'visibility'='public',false)
+                FROM youtube_uploads u LEFT JOIN youtube_history_jobs j ON j.video=u.video
+                    AND j.section='catalog' AND j.fetched>now()-interval '28 days'
+                WHERE u.video=$1 AND u.seen>now()-interval '28 days'",
+                    &[&original],
+                )
+                .await?;
+            if let Some(record) = metadata {
+                video.video_ref = Some(record.get(0));
+                video.public &= record.get::<_, bool>(1);
+            }
+            video.untrusted_title = video
+                .untrusted_title
+                .as_deref()
+                .and_then(history::safe_label);
+            if !video.public {
+                video.video = match &video.video_ref {
+                    Some(reference) => reference.clone(),
+                    None => tx
+                        .query_one("SELECT gen_random_uuid()::text", &[])
+                        .await?
+                        .get(0),
+                };
+                if let Some(curve) = &mut report.retention
+                    && curve.video == original
+                {
+                    curve.video = video.video.clone()
+                }
+            }
             if video.kind == "SHORTS"
-                && let Some(id) = links.get(&video.video)
+                && let Some(id) = links.get(&original)
             {
                 manual_links.insert(video.video.clone(), id.clone());
             }
@@ -152,6 +185,7 @@ pub(crate) async fn read(app: &App) -> Result<Planning, Error> {
             posts,
         },
         youtube: Youtube {
+            history: "youtube_history({}) or GET /api/agent/youtube-history for the full cached catalog and historical Analytics.",
             source: "YouTube Data API v3 and YouTube Analytics API v2",
             period: "Requested inclusive Pacific dates. Data can end earlier and differ by report.",
             definitions: "YouTube views include Shorts starts and replays. engagedViews excludes early swipes. Watch time in minutes, average duration in seconds, percentage in percent. Per-video subscriptions refer to the watch page. Retention pairs elapsed fraction and watch ratio, which can exceed 1.",

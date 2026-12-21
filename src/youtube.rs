@@ -1,4 +1,5 @@
 mod auth;
+pub(crate) mod history;
 pub(crate) mod planning;
 mod reports;
 #[cfg(test)]
@@ -219,7 +220,8 @@ async fn status(
         "agents":settings.as_ref().is_some_and(|r|r.get(1)),
         "connected_at":settings.as_ref().and_then(|r|r.get::<_,Option<DateTime<Utc>>>(3)),
         "untrusted_title":settings.as_ref().and_then(|r|r.get::<_,Option<String>>(2)),
-        "recent":Period::recent(today(&tx).await?),"data":data,"links":associations}),
+        "recent":Period::recent(today(&tx).await?),"data":data,"links":associations,
+        "history":history::overview(&tx).await?}),
     ))
 }
 
@@ -321,6 +323,7 @@ async fn refresh(app: &App, service: &Service, manual: Option<Period>) -> Result
 }
 
 pub(crate) async fn worker(app: App, service: Service) {
+    tokio::spawn(history::worker(app.clone(), service.clone()));
     loop {
         let _ = refresh(&app, &service, None).await;
         tokio::time::sleep(Duration::from_secs(60)).await;
