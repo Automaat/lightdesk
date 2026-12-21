@@ -46,6 +46,16 @@ async fn database_snapshots_historical_evidence() {
     let ig = "agent/instagram-history?dimension=duration&metric=skip&format=reel";
     let strategy = "agent/editorial-strategy";
     let initial = read(&base, strategy).await;
+    for _ in 0..2 {
+        assert_eq!(read(&base, "experiments/strategy").await, initial);
+    }
+    assert_eq!(
+        db.query_one("SELECT count(*) FROM agent_reads", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        1
+    );
     assert_eq!(initial["youtube"]["views"], 0);
     assert_eq!(initial["youtube"]["video_ref"], "local-first");
     assert!(!initial.to_string().contains("Hidden_"));
@@ -120,6 +130,7 @@ async fn database_snapshots_historical_evidence() {
     assert!(read(&base, ig).await["rows"][0]["confirmed_video_ref"].is_null());
     assert_eq!(read(&base, videos).await["state"], "private");
     let private = read(&base, strategy).await;
+    assert_eq!(read(&base, "experiments/strategy").await, private);
     assert!(private["youtube"].is_null());
     assert_eq!(private["ideas"], initial["ideas"]);
     let operator = "youtube/history?section=videos&video_ref=local-first";

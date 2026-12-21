@@ -16,7 +16,9 @@ pub(crate) mod strategy;
 mod tests;
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/experiments", get(list).post(change))
+    Router::new()
+        .route("/api/experiments", get(list).post(change))
+        .route("/api/experiments/strategy", get(strategy::panel))
 }
 
 #[derive(Deserialize, Serialize, schemars::JsonSchema, Clone, Copy, PartialEq)]

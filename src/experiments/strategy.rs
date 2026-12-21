@@ -218,6 +218,10 @@ async fn youtube(app: &App) -> Result<Option<Youtube>, Error> {
     }))
 }
 
+pub(super) async fn panel(State(app): State<App>) -> Result<Json<Report>, Error> {
+    read(&app).await.map(Json)
+}
+
 pub(crate) async fn read(app: &App) -> Result<Report, Error> {
     let mut db = app.connect().await?;
     let tx = db

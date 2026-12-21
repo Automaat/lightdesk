@@ -35,7 +35,7 @@
     plan: (design: Design, repeat: string | null) => void;
     bound: boolean;
   } = $props();
-  const report: Promise<Report> = request("/api/agent/editorial-strategy");
+  const report: Promise<Report> = request("/api/experiments/strategy");
   const utc = (s: string) =>
     new Date(s).toLocaleString("pl-PL", {
       timeZone: "UTC",

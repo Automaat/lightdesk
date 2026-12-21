@@ -194,7 +194,7 @@ Choose a trip or **Wszystkie wyjazdy** to compare synced trips. **Cała lista** 
 
 ## Publication experiments
 
-Open **Eksperymenty → Co przetestować na Instagramie** to see local hypotheses. **Przygotuj test** fills an editable draft with empty groups. Only saving the form records a test. **Odśwież wyniki** recomputes the suggestions after imports, topic edits or changes to group assignments.
+Open **Eksperymenty → Co przetestować na Instagramie** to see local hypotheses. The panel reads `GET /api/experiments/strategy` without adding entries to the agent audit log. **Przygotuj test** fills an editable draft with empty groups. Only saving the form records a test. **Odśwież wyniki** recomputes the suggestions after imports, topic edits or changes to group assignments.
 
 - A repeat uses the most recently edited test with separated ranges under the rules below. The operator sees the original variants when opening the draft. Agent responses identify A and B by test number and omit private notes.
 - The last complete weekly audit compares median organic saves per 1,000 reached accounts with the preceding 28 days. It uses the first format in alphabetical order with different medians and at least three measurements in each period. A rise suggests a series, a drop suggests testing camera settings. The growth report can also suggest testing an opening or EXIF details. These are exploratory choices, with no causal claim.
