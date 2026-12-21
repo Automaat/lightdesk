@@ -143,6 +143,8 @@ pub(super) struct Item {
     cooling: bool,
     pub(super) ready: bool,
     pub(super) score: i32,
+    #[serde(skip)]
+    pub(super) capture_reason_count: usize,
     pub(super) reasons: Vec<String>,
 }
 
@@ -184,7 +186,8 @@ pub(super) async fn shortlist(
     let offline: bool = status.get(1);
     let cached: i64 = status.get(2);
 
-    let assets = load(&tx, &cfg.library, &selected, &allowed, &options, now).await?;
+    let mut assets = load(&tx, &cfg.library, &selected, &allowed, &options, now).await?;
+    rank(&mut assets, &options, month);
     tx.commit().await?;
     Ok(Json(
         json!({"trip":options.trip.map(|t|t.to_string()),"refreshed":refreshed,"offline":offline,
@@ -201,7 +204,59 @@ pub(super) async fn candidates(
         mode: Mode::Series,
         ..Options::default()
     };
-    load(tx, library, trips, trips, &options, Utc::now()).await
+    let now = Utc::now();
+    let mut items = load(tx, library, trips, trips, &options, now).await?;
+    rank(&mut items, &options, now.month());
+    Ok(items)
+}
+
+pub(super) async fn verified_candidates(
+    tx: &tokio_postgres::Transaction<'_>,
+    cfg: std::sync::Arc<super::Config>,
+    trip: Option<i64>,
+) -> Result<Vec<Item>, Error> {
+    let allowed: Vec<_> = cfg.trips.iter().copied().collect();
+    let selected: Vec<_> = allowed
+        .iter()
+        .copied()
+        .filter(|t| trip.is_none_or(|id| id == *t))
+        .collect();
+    let options = Options {
+        mode: Mode::Series,
+        ..Options::default()
+    };
+    let now = Utc::now();
+    let items = load(tx, &cfg.library, &selected, &allowed, &options, now).await?;
+    // Keep approval evidence stable when an unrelated export changes between syncs.
+    let groups = series_counts(&items);
+    // Drop each trip's thumbnails before opening the next snapshot.
+    tokio::task::spawn_blocking(move || {
+        let mut by_trip = BTreeMap::<i64, Vec<Item>>::new();
+        for item in items {
+            by_trip
+                .entry(item.trip.parse().map_err(|_| Error::Archive)?)
+                .or_default()
+                .push(item);
+        }
+        let mut current = Vec::new();
+        for (trip, cached) in by_trip {
+            let Ok(live) = cfg.read(trip) else { continue };
+            for mut item in cached {
+                let id = item.asset.parse().map_err(|_| Error::Archive)?;
+                if let Some(source) = live.get(&id)
+                    && source.revision == item.revision
+                    && source.kind == item.kind
+                {
+                    item.edits.clone_from(&source.edits);
+                    current.push(item);
+                }
+            }
+        }
+        score_and_sort(&mut current, options.mode, now.month(), &groups);
+        Ok(current)
+    })
+    .await
+    .map_err(|_| Error::Offline)?
 }
 
 async fn load(
@@ -213,7 +268,6 @@ async fn load(
     now: DateTime<Utc>,
 ) -> Result<Vec<Item>, Error> {
     let days = options.days.unwrap_or(90);
-    let month = options.month.unwrap_or(now.month());
     let mut usage = Usage::read(tx, library, selected, allowed).await?;
     let sql = "SELECT asset,revision,kind,captured,duration_ms,event_id,labels,edits,present,rights,changed,
         trip,offline,disposition,topic,place,occasion,curation_version,rights_version,preview IS NOT NULL AS has_preview
@@ -228,7 +282,6 @@ async fn load(
             assets.push(item);
         }
     }
-    rank(&mut assets, options, month);
     Ok(assets)
 }
 
@@ -446,6 +499,7 @@ impl Item {
                 "Ta wersja jest w portfolio",
             );
         }
+        self.capture_reason_count = self.reasons.len();
         match mode {
             Mode::Series => {
                 if let Some((_, count, key)) = self
@@ -487,16 +541,27 @@ fn rank(items: &mut Vec<Item>, options: &Options, month: u32) {
     if options.mode == Mode::Library {
         return;
     }
+    let groups = if options.mode == Mode::Series {
+        series_counts(items)
+    } else {
+        BTreeMap::new()
+    };
+    score_and_sort(items, options.mode, month, &groups);
+}
+
+fn series_counts(items: &[Item]) -> BTreeMap<Group, usize> {
     let mut groups = BTreeMap::new();
-    if options.mode == Mode::Series {
-        for a in items.iter() {
-            for group in a.groups() {
-                *groups.entry(group).or_default() += 1;
-            }
+    for a in items {
+        for group in a.groups() {
+            *groups.entry(group).or_default() += 1;
         }
     }
+    groups
+}
+
+fn score_and_sort(items: &mut [Item], mode: Mode, month: u32, groups: &BTreeMap<Group, usize>) {
     for a in items.iter_mut() {
-        a.score(options.mode, month, &groups);
+        a.score(mode, month, groups);
     }
     // Preserve the deterministic SQL order on ties.
     items.sort_by_key(|a| std::cmp::Reverse((a.ready, a.score)));

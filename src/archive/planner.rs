@@ -7,7 +7,6 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime, Weekday};
 mod automatic;
 #[cfg(test)]
 mod tests;
-use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -203,6 +202,44 @@ impl Pool {
         self.prior.iter().any(|s| s.overlaps(item))
     }
 
+    fn suggestions(&self, slot: &Slot, slots: &[Slot]) -> Vec<Value> {
+        let mut candidates: Vec<_> = self
+            .items
+            .iter()
+            .filter(|a| compatible(a, slot.goal) && !slots.iter().any(|s| s.overlaps(a)))
+            .collect();
+        let video = slot
+            .proposal
+            .as_ref()
+            .map_or(slot.goal == Goal::Growth, |p| p.format == "reel");
+        candidates.sort_by_key(|a| {
+            (
+                !a.ready,
+                self.reused(a),
+                (a.kind == "video") != video,
+                matched(a, &slot.pillar).is_none(),
+                !fits(a, slot.goal),
+                !a.has_preview,
+            )
+        });
+        let mut seen = BTreeSet::new();
+        candidates.into_iter().filter(|a| seen.insert(&a.revision)).take(3)
+            .map(|a| {
+                let reason = if matched(a, &slot.pillar).is_some() {
+                    "Opis pasuje do tematu propozycji"
+                } else if a.kind == "lightroom" {
+                    "Gotowy eksport z Lightroom"
+                } else if a.kind == "video" {
+                    "Klip do montażu rolki"
+                } else {
+                    "Zdjęcie do publikacji lub karuzeli"
+                };
+                json!({"trip":a.trip,"asset":a.asset,"revision":a.revision,"kind":a.kind,
+                    "preview_available":a.has_preview,"rights_review_required":!a.ready,
+                    "confirmed_publications":a.uses,"recently_planned":self.reused(a),"reason":reason})
+            }).collect()
+    }
+
     fn generate(&self, settings: Settings, week: NaiveDate) -> Result<Draft, Error> {
         if !(1..=7).contains(&settings.count)
             || !(1..=12).contains(&settings.pillars.len())
@@ -387,7 +424,7 @@ fn card(slot: &Slot, pool: &Pool, week: NaiveDate) -> Value {
         if !a.ready {
             warnings.push("Potwierdź prawa do tej wersji w archiwum.".into());
         }
-        why.extend(a.reasons.iter().cloned());
+        why.extend(a.reasons[..a.capture_reason_count].iter().cloned());
     } else {
         warnings
             .push("Wersja zmieniona lub niedostępna. Wymień materiał albo usuń pozycję.".into());
@@ -407,22 +444,34 @@ struct Plan {
 
 impl Plan {
     fn present(&self, week: NaiveDate, pool: &Pool) -> Value {
-        let cards: Vec<_> = self
-            .draft
-            .iter()
-            .flat_map(|d| &d.slots)
-            .map(|s| card(s, pool, week))
-            .collect();
-        let fingerprint = digest(&SHA256, json!([week, cards]).to_string().as_bytes())
-            .as_ref()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
+        let slots = self.draft.iter().flat_map(|d| &d.slots);
+        let mut cards: Vec<_> = slots.clone().map(|s| card(s, pool, week)).collect();
+        let fingerprint_for =
+            |cards: &[Value]| super::renders::hash(json!([week, cards]).to_string().as_bytes());
+        let fingerprint = fingerprint_for(&cards);
+        // Series scores describe the surrounding archive, not the selected version.
+        for (slot, card) in slots.zip(&mut cards) {
+            if let Some(item) = slot.current(&pool.items)
+                && let Some(why) = card["why"].as_array_mut()
+            {
+                why.extend(
+                    item.reasons[item.capture_reason_count..]
+                        .iter()
+                        .cloned()
+                        .map(Value::String),
+                );
+            }
+        }
         let ready = !cards.is_empty()
             && cards
                 .iter()
                 .all(|c| c["ready"] == true && c["slot"]["proposal"]["accepted"] != false);
-        let approved = ready && self.approval.as_ref() == Some(&fingerprint);
+        // Previously stored approvals included all displayed reasons.
+        let approved = ready
+            && self
+                .approval
+                .as_ref()
+                .is_some_and(|saved| saved == &fingerprint || saved == &fingerprint_for(&cards));
         let choices: Vec<_> = pool
             .items
             .iter()
@@ -430,6 +479,8 @@ impl Plan {
                 json!({
                     "asset":a.asset,"revision":a.revision,"trip":a.trip,"kind":a.kind,
                     "decisions":[a.curation_version,a.rights_version],
+                    "preview":a.has_preview,"uses":a.uses,"recently_planned":pool.reused(a),
+                    "reasons":a.reasons,
                     "ready":a.ready,"topic":a.topic,"place":a.place,"used":a.uses>0||pool.reused(a)
                 })
             })
@@ -546,7 +597,7 @@ async fn access(
     }
     let _preparing = prepare.map(|_| app.guard()).transpose()?;
     let pool = Pool {
-        items: curation::candidates(&tx, &cfg.library, &trips).await?,
+        items: curation::verified_candidates(&tx, cfg.clone(), None).await?,
         prior,
         previous_settings,
     };
@@ -602,8 +653,18 @@ async fn access(
         return Ok(Json(json!({"week":week,"created":true})));
     }
     let mut response = plan.present(week, &pool);
-    if let Some(cards) = response["cards"].as_array_mut() {
-        automatic::describe(&tx, cards, &pool, week).await?;
+    if let Some(draft) = &plan.draft
+        && let Some(cards) = response["cards"].as_array_mut()
+    {
+        // Alternatives and preview availability are outside the approval fingerprint.
+        for (card, slot) in cards.iter_mut().zip(&draft.slots) {
+            let item = slot.current(&pool.items);
+            card["preview"] = json!(item.is_some_and(|a| a.has_preview));
+            card["uses"] = json!(item.map(|a| a.uses));
+            card["recently_planned"] = json!(item.is_some_and(|a| pool.reused(a)));
+            card["alternatives"] = json!(pool.suggestions(slot, &draft.slots));
+        }
+        automatic::describe(&tx, cards, week).await?;
     }
     // Advice is separate from the approval fingerprint and never edits a saved plan.
     let today = chrono::Utc::now().date_naive();

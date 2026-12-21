@@ -137,7 +137,6 @@ pub(super) fn generate(
 pub(super) async fn describe(
     tx: &Transaction<'_>,
     cards: &mut [Value],
-    pool: &Pool,
     week: NaiveDate,
 ) -> Result<(), Error> {
     if !cards.iter().any(|c| c["slot"]["proposal"].is_object()) {
@@ -153,10 +152,6 @@ pub(super) async fn describe(
         let Some(format) = slot["proposal"]["format"].as_str() else {
             continue;
         };
-        let preview = pool
-            .items
-            .iter()
-            .any(|a| a.asset == slot["asset"] && a.revision == slot["revision"] && a.has_preview);
         let reason = ideas
             .iter()
             .position(|idea| idea.format == format)
@@ -179,7 +174,6 @@ pub(super) async fn describe(
                 .into()
             });
         card["reason"] = json!(reason);
-        card["preview"] = json!(preview);
     }
     Ok(())
 }

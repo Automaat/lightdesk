@@ -5,12 +5,16 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 
 fn moment() -> Moment {
+    let mut preview = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut preview)
+        .encode_image(&image::RgbImage::new(32, 24))
+        .unwrap();
     Moment {
         start_ms: 0,
         end_ms: 1,
         transcript: "private speech".into(),
         labels: String::new(),
-        preview: vec![255, 216, 1, 255, 217],
+        preview,
         embedding: vec![1.0],
     }
 }
@@ -595,6 +599,118 @@ async fn check_copy(http: &reqwest::Client, base: &str) {
 }
 
 #[tokio::test]
+async fn database_snapshots_planner_series_approval() {
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let (_dir, cfg) = setup();
+    let (app, db, schema) = db_fixture().await;
+    let cfg = Arc::new(cfg);
+    sync(&app, cfg.clone(), 1).await.unwrap();
+    db.batch_execute("UPDATE archive_assets SET topic='port' WHERE asset IN (1,2)")
+        .await
+        .unwrap();
+    let _ = change(&app, &cfg, "rights", "", "allowed", "unknown")
+        .await
+        .unwrap();
+    let scope = Extension(Some(cfg.clone()));
+    let week = "2099-01-05".parse().unwrap();
+    let read = || planner::read(State(app.clone()), scope.clone(), Path(week));
+    let update = |v: Value| {
+        planner::update(
+            State(app.clone()),
+            scope.clone(),
+            Path(week),
+            Json(serde_json::from_value(v).unwrap()),
+        )
+    };
+    let draft = update(
+        json!({"version":"","change":{"action":"generate","settings":{
+            "count":1,"language":"pl","goals":["print"],"pillars":["Port"]
+        }}}),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(draft["cards"][0]["slot"]["asset"], "1");
+    assert!(draft["cards"][0]["why"].to_string().contains("razem 2"));
+    let approve = |v: &Value| {
+        update(
+            json!({"version":v["version"],"change":{"action":"approve","fingerprint":v["fingerprint"]}}),
+        )
+    };
+    assert_eq!(approve(&draft).await.unwrap().0["approved"], true);
+    let export =
+        |path, digest: &str| photo(&mut Catalog::open(&cfg.catalog).unwrap(), path, digest);
+    assert_eq!(export("copy.jpeg", &"b".repeat(64)), 2);
+    let unrelated = read().await.unwrap().0;
+    assert_eq!(unrelated["approved"], true);
+    assert!(
+        !unrelated["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["asset"] == "2")
+    );
+    sync(&app, cfg.clone(), 1).await.unwrap();
+    assert_eq!(read().await.unwrap().0["approved"], true);
+    let sibling_rights = |expected: &str, target: &str| {
+        review(
+            State(app.clone()),
+            scope.clone(),
+            Path(1),
+            Json(Review {
+                asset: "2".into(),
+                revision: "b".repeat(64),
+                action: "rights".into(),
+                kind: None,
+                target: target.into(),
+                expected: expected.into(),
+            }),
+        )
+    };
+    let _ = sibling_rights("unknown", "blocked").await.unwrap();
+    let blocked = read().await.unwrap().0;
+    assert!(!blocked["cards"][0]["why"].to_string().contains("razem 2"));
+    assert_eq!(blocked["fingerprint"], draft["fingerprint"]);
+    assert_eq!(blocked["approved"], true);
+    let _ = sibling_rights("blocked", "unknown").await.unwrap();
+    assert!(
+        read().await.unwrap().0["cards"][0]["why"]
+            .to_string()
+            .contains("razem 2")
+    );
+    rusqlite::Connection::open(&cfg.catalog)
+        .unwrap()
+        .execute("DELETE FROM moments WHERE asset=2", [])
+        .unwrap();
+    sync(&app, cfg.clone(), 1).await.unwrap();
+    let removed = read().await.unwrap().0;
+    assert!(!removed["cards"][0]["why"].to_string().contains("razem 2"));
+    assert_eq!(removed["fingerprint"], draft["fingerprint"]);
+    assert_eq!(removed["approved"], true);
+    let _ = change(&app, &cfg, "rights", "", "unknown", "allowed")
+        .await
+        .unwrap();
+    let revoked = read().await.unwrap().0;
+    assert_eq!(revoked["approved"], false);
+    assert!(matches!(approve(&revoked).await, Err(Error::PlanChanged)));
+    let _ = change(&app, &cfg, "rights", "", "allowed", "unknown")
+        .await
+        .unwrap();
+    let approved = approve(&read().await.unwrap().0).await.unwrap().0;
+    assert_eq!(approved["approved"], true);
+    assert_eq!(export("secret/final.jpg", &"c".repeat(64)), 1);
+    let selected = read().await.unwrap().0;
+    assert_eq!(selected["invalidated"], true);
+    assert!(selected["cards"][0]["kind"].is_null());
+    assert!(matches!(approve(&approved).await, Err(Error::PlanChanged)));
+    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn database_snapshots_planner() {
     if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
         return;
@@ -663,6 +779,25 @@ async fn database_snapshots_planner() {
         .unwrap();
     assert_eq!(generated["cards"].as_array().unwrap().len(), 2);
     assert_eq!(generated["ready"], false);
+    for choice in generated["choices"].as_array().unwrap() {
+        assert_eq!(choice["ready"], false);
+        assert_eq!(choice["preview"], true);
+        let thumb = http
+            .get(format!(
+                "{}/archive/1/preview/{}/{}",
+                base.trim_end_matches("/plan"),
+                choice["asset"].as_str().unwrap(),
+                choice["revision"].as_str().unwrap()
+            ))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert_eq!(thumb.headers()["content-type"], "image/jpeg");
+        let image = image::load_from_memory(&thumb.bytes().await.unwrap()).unwrap();
+        assert_eq!((image.width(), image.height()), (32, 24));
+    }
     assert_eq!(approve(&generated).await.unwrap().status(), 409);
     assert_eq!(
         post(&initial, settings.clone()).await.unwrap().status(),
@@ -722,6 +857,22 @@ async fn database_snapshots_planner() {
     assert_eq!(approve(&single).await.unwrap().status(), 409);
     let ready = read().await;
     assert_eq!(ready["ready"], true);
+    let allowed: Vec<_> = ready["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["ready"] == true)
+        .map(|a| &a["asset"])
+        .collect();
+    assert_eq!(allowed, [&json!("1")]);
+    let offline = cfg.catalog.with_extension("offline");
+    std::fs::rename(&cfg.catalog, &offline).unwrap();
+    assert_eq!(approve(&ready).await.unwrap().status(), 409);
+    let unavailable = read().await;
+    assert_eq!(unavailable["choices"], json!([]));
+    assert!(unavailable["cards"][0]["kind"].is_null());
+    assert_eq!(unavailable["cards"][0]["preview"], false);
+    std::fs::rename(offline, &cfg.catalog).unwrap();
     approve(&ready).await.unwrap().error_for_status().unwrap();
     let ok = read().await;
     assert_eq!(ok["approved"], true);
@@ -792,6 +943,20 @@ async fn database_snapshots_planner() {
     .error_for_status()
     .unwrap();
     assert_eq!(read().await["cards"][0]["slot"]["asset"], "2");
+    let before = read().await;
+    {
+        let mut catalog = Catalog::open(&cfg.catalog).unwrap();
+        assert_eq!(photo(&mut catalog, "copy.jpeg", &"c".repeat(64)), 2);
+    }
+    let stale = read().await;
+    assert_eq!(stale["cards"][0]["ready"], false);
+    assert!(stale["cards"][0]["kind"].is_null());
+    assert_eq!(approve(&before).await.unwrap().status(), 409);
+    let grant = http.post(format!("{}/archive/1/review", base.trim_end_matches("/plan")))
+        .header("X-Lightdesk","1")
+        .json(&json!({"action":"rights","asset":"2","revision":"a".repeat(64),"target":"allowed","expected":"unknown"}))
+        .send().await.unwrap();
+    assert_eq!(grant.status(), 409);
     let empty = http
         .get(format!("{base}/2027-01-11"))
         .send()
