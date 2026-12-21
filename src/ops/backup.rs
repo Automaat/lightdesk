@@ -62,7 +62,15 @@ impl Postgres {
             .tempdir_in(root)?;
         let mut dump = create(&tmp.path().join("database.dump"))?;
         self.exec(
-            &["pg_dump", "-U", "lightdesk", "-Fc", "--schema=public", db],
+            &[
+                "pg_dump",
+                "-U",
+                "lightdesk",
+                "-Fc",
+                "--schema=public",
+                "--exclude-table-data=public.youtube*",
+                db,
+            ],
             Stdio::null(),
             dump.try_clone()?.into(),
         )?;
@@ -248,6 +256,8 @@ mod tests {
             sql(&db, include_str!("../schema.sql"))?;
             sql(&db,"INSERT INTO profile(account_id) VALUES('999');
               UPDATE instagram SET scheduled=true;
+              INSERT INTO youtube(channel,credential) VALUES ('private','fake');
+              INSERT INTO youtube_links(channel,video,media_id) VALUES ('private','test','123');
               INSERT INTO weekly_plans(library,monday,trips,draft) VALUES('test','2026-01-05','{1}','{}');
               INSERT INTO publication_jobs(library,monday,day,trips,approval,local_time,due,next_run,phase)
               SELECT 'test','2026-01-05',0,'{1}',p,'test',now(),now(),p FROM unnest(ARRAY['queued','sending','processing']) p")?;
@@ -257,6 +267,7 @@ mod tests {
                 &recovered,
                 "SELECT 1 / (EXISTS(SELECT FROM profile WHERE account_id='999')
               AND EXISTS(SELECT FROM instagram WHERE publishing_paused AND disabled AND NOT scheduled)
+              AND NOT EXISTS(SELECT FROM youtube) AND NOT EXISTS(SELECT FROM youtube_links)
               AND (SELECT count(*) FROM publication_jobs WHERE phase='cancelled')=2
               AND (SELECT count(*) FROM publication_jobs WHERE phase='uncertain')=1)::int",
             );

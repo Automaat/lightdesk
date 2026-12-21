@@ -51,11 +51,33 @@ CREATE TABLE IF NOT EXISTS agent_reads (
   result_count integer CHECK (result_count BETWEEN 0 AND 20)
 );
 DO $$ BEGIN
-  IF EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='agent_reads'::regclass AND conname='agent_reads_tool_check') THEN
-    ALTER TABLE agent_reads DROP CONSTRAINT agent_reads_tool_check;
-    ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools CHECK(tool IN ('insights','search_library','weekly_plan','growth'));
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='agent_reads'::regclass AND conname='agent_reads_tools_v2') THEN
+    ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tool_check;
+    ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tools;
+    ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools_v2 CHECK(tool IN ('insights','search_library','weekly_plan','growth','cross_platform_insights'));
   END IF;
 END $$;
+CREATE TABLE IF NOT EXISTS youtube (
+  owner boolean PRIMARY KEY REFERENCES instagram(one) ON DELETE CASCADE DEFAULT true,
+  pending text,
+  channel text UNIQUE,
+  title text,
+  credential bytea,
+  agents boolean NOT NULL DEFAULT false,
+  verified timestamptz NOT NULL DEFAULT now(),
+  next_run timestamptz,
+  problem text,
+  fetched timestamptz,
+  report text,
+  CHECK ((channel IS NULL) = (credential IS NULL))
+);
+CREATE TABLE IF NOT EXISTS youtube_links (
+  owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
+  channel text NOT NULL REFERENCES youtube(channel) ON DELETE CASCADE,
+  video text PRIMARY KEY,
+  media_id text UNIQUE NOT NULL,
+  verified timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS growth_feed (
   owner boolean PRIMARY KEY REFERENCES instagram(one) ON DELETE CASCADE DEFAULT true,
   trends text,

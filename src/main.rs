@@ -12,6 +12,7 @@ mod oauth;
 mod ops;
 mod sync;
 mod traffic;
+mod youtube;
 
 use anyhow::{Context, Result};
 use axum::{
@@ -33,6 +34,10 @@ const EXAMPLE: &str = include_str!("../examples/insights.csv");
 
 #[derive(Debug)]
 enum Error {
+    Youtube,
+    YoutubeDates,
+    YoutubeLink,
+    Revoked,
     Studio,
     CutChanged,
     ReelLinkConflict,
@@ -82,6 +87,22 @@ enum Error {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, msg) = match self {
+            Self::Youtube => (
+                StatusCode::BAD_GATEWAY,
+                "Nie udało się pobrać danych YouTube. Sprawdź zgodę, dostęp do obu API i limit zapytań.",
+            ),
+            Self::YoutubeDates => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Wybierz do 90 zakończonych dni od 2019 r. według czasu pacyficznego.",
+            ),
+            Self::YoutubeLink => (
+                StatusCode::CONFLICT,
+                "Odśwież raport. Wybierz dostępny Short i niepowiązaną publikację.",
+            ),
+            Self::Revoked => (
+                StatusCode::PRECONDITION_FAILED,
+                "Brak dostępu do kanału. Połącz YouTube ponownie.",
+            ),
             Self::Studio => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Sprawdź połączenie ze Studio, narzędzie Cinebase i dostępność renderera. Otwórz ponownie montaż.",
@@ -521,7 +542,13 @@ async fn main() -> Result<()> {
         .map_err(|_| anyhow::anyhow!("Lightdesk schema migration failed"))?;
     drop(db);
     let archive = archive::Config::load()?;
+    let youtube = youtube::Service::load();
     let routes = Router::new()
+        .merge(youtube.routes())
+        .route(
+            "/api/agent/cross-platform-insights",
+            get(archive::agent::cross_platform),
+        )
         .route("/api/health", get(ops::health))
         .route("/api/operations", get(ops::status))
         .merge(archive::studio::routes(archive::studio::Studio::load()?))
@@ -538,7 +565,7 @@ async fn main() -> Result<()> {
         .merge(content::routes())
         .merge(experiments::routes())
         .merge(inbox::routes())
-        .merge(sync::routes())
+        .merge(sync::routes().layer(axum::Extension(youtube.clone())))
         .merge(archive::routes(
             archive.clone(),
             archive::renders::Engine::load()?,
@@ -566,6 +593,7 @@ async fn main() -> Result<()> {
     if let Some(cfg) = archive {
         tokio::spawn(archive::publishing::worker(app.clone(), Arc::new(cfg)));
     }
+    tokio::spawn(youtube::worker(app.clone(), youtube));
     tokio::spawn(traffic::worker(app.clone()));
     tokio::spawn(sync::worker(app));
     println!("Lightdesk http://127.0.0.1:8790");
