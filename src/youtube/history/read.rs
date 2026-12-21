@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 #[derive(Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Args {
-    /// overview, catalog, channel, days, months, videos, traffic, retention, devices, countries, operating_systems or subscribed_status
+    /// overview, confirmed, suggested, catalog, channel, days, months, videos, traffic, retention, devices, countries, operating_systems or subscribed_status
     pub section: Option<String>,
     /// 1–20, default 10
     pub limit: Option<u8>,
@@ -93,6 +93,8 @@ pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
         || !matches!(
             section.as_str(),
             "overview"
+                | "confirmed"
+                | "suggested"
                 | "catalog"
                 | "channel"
                 | "days"
@@ -143,16 +145,55 @@ pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
         result.state = "expired";
         return Ok(result);
     }
-    let Some(binding) = setting.get::<_, Option<String>>(2) else {
+    let binding = setting.get::<_, Option<String>>(2);
+    if binding.is_none() && !matches!(result.section.as_str(), "confirmed" | "suggested") {
         result.state = "pending";
         return Ok(result);
-    };
+    }
     result.state = "available";
     if result.section == "overview" {
         result.overview = overview(&tx).await?;
         return Ok(result);
     }
     let section = &result.section;
+    if matches!(section.as_str(), "confirmed" | "suggested") {
+        let board = matching::board(&tx).await?.unwrap_or_default();
+        let mut start = 0;
+        if let Some(token) = args.cursor {
+            let cursor = Cursor::decode(&token)?;
+            if cursor.section != *section || cursor.binding != board.revision {
+                result.state = "changed";
+                return Ok(result);
+            }
+            start = cursor.offset;
+        }
+        for (offset, row) in board.rows(section, start).enumerate() {
+            result.rows.push(row);
+            if result.rows.len() > limit
+                || serde_json::to_vec(&result)
+                    .map_err(|_| Error::Storage)?
+                    .len()
+                    + 512
+                    > crate::archive::agent::MAX_BYTES
+            {
+                result.rows.pop();
+                result.next_cursor = Some(
+                    Cursor {
+                        binding: board.revision.clone(),
+                        section: section.clone(),
+                        offset: start + offset,
+                        through: 0,
+                        job: 0,
+                        fetched: None,
+                    }
+                    .encode()?,
+                );
+                break;
+            }
+        }
+        return Ok(result);
+    }
+    let binding = binding.ok_or(Error::Storage)?;
     let through = tx
         .query_one(
             "SELECT coalesce(max(id),0) FROM youtube_history_jobs WHERE section=$1",

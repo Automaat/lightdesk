@@ -197,7 +197,7 @@ pub(crate) async fn read(app: &App) -> Result<Planning, Error> {
             posts,
         },
         youtube: Youtube {
-            history: "youtube_history({}) or GET /api/agent/youtube-history for the full cached catalog and historical Analytics.",
+            history: "youtube_history({}) or GET /api/agent/youtube-history for the full catalog, Analytics and local matches (sections confirmed and suggested).",
             source: "YouTube Data API v3 and YouTube Analytics API v2",
             period: "Requested inclusive Pacific dates. Data can end earlier and differ by report.",
             definitions: "YouTube views include Shorts starts and replays. engagedViews excludes early swipes. Watch time in minutes, average duration in seconds, percentage in percent. Per-video subscriptions refer to the watch page. Retention pairs elapsed fraction and watch ratio, which can exceed 1.",

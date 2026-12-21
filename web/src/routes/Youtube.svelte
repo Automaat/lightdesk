@@ -1,10 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { request } from "./request";
-  let {
-    posts,
-  }: { posts: { media_id: string; title: string; published_at: string }[] } =
-    $props();
+  import Matches, { type Board } from "./Matches.svelte";
   type Period = { start: string; end: string };
   type Metrics = {
     views: number;
@@ -71,7 +68,7 @@
     connected_at: string | null;
     agents: boolean;
     untrusted_title: string | null;
-    links: Record<string, string>;
+    matches: Board | null;
     recent: Period;
     data: {
       state: string;
@@ -125,9 +122,7 @@
     accept = $state(false),
     agents = $state(false),
     start = $state(""),
-    end = $state(""),
-    video = $state(""),
-    media = $state("");
+    end = $state("");
   const reports = $derived(info?.data.reports);
   const history = $derived(info?.history);
   const coverage = $derived(Object.entries(history?.sections ?? {}));
@@ -137,11 +132,6 @@
     quota: "limit API",
     invalid: "nieprawidłowa odpowiedź",
   };
-  const shorts = $derived(
-    reports?.videos.filter(
-      (v) => v.creatorContentType === "SHORTS" && v.untrusted_title,
-    ) ?? [],
-  );
   async function load(path = "", body?: object) {
     if (busy) return;
     busy = true;
@@ -165,7 +155,6 @@
             path === "sync"
               ? "Zakończono pobieranie."
               : "Zapisano ustawienia lokalne.";
-        video = media = "";
       }
     } catch (e) {
       error = e instanceof Error ? e.message : "Błąd połączenia.";
@@ -244,11 +233,12 @@
       <p>
         Odczytujemy kanał, opisy filmów i statystyki do planowania publikacji.
         Codziennie pobieramy ostatnie 28 dni z dwudniowym opóźnieniem. Raport i
-        ręczne powiązania przechowujemy lokalnie do 28 dni bez odświeżenia. W
-        tle pobieramy też katalog przesłanych filmów, w tym prywatnych i
-        niepublicznych, ich tytuły, tagi i dostępną historię wyników od
-        założenia kanału. Historia ma ten sam termin usuwania. Token odświeżania
-        jest szyfrowany. Bez publikowania, reklam i śledzących plików cookie.
+        powiązania i odrzucenia przechowujemy lokalnie do 28 dni bez
+        odświeżenia. W tle pobieramy też katalog przesłanych filmów, w tym
+        prywatnych i niepublicznych, ich tytuły, tagi i dostępną historię
+        wyników od założenia kanału. Historia ma ten sam termin usuwania. Token
+        odświeżania jest szyfrowany. Bez publikowania, reklam i śledzących
+        plików cookie.
       </p>
       <p>
         Dostęp masz Ty i wyłącznie zatwierdzeni przez Ciebie agenci lokalni,
@@ -452,6 +442,16 @@
     {/if}
   {/if}
 </section>
+{#if info?.matches}
+  {#key info.matches.revision}
+    <Matches board={info.matches} {busy} save={(body) => load("match", body)} />
+  {/key}
+{:else if info?.connected}
+  <p>
+    Do dopasowania potrzebujesz historii Instagrama i aktywnego połączenia z
+    YouTube.
+  </p>
+{/if}
 {#if reports}
   <section>
     <small
@@ -505,9 +505,8 @@
             {#each reports.videos as v}
               <tr
                 ><td
-                  ><a href={"https://www.youtube.com/watch?v=" + v.video}
-                    >{v.untrusted_title ?? v.video}</a
-                  ><br />{v.published_at?.slice(0, 10)}</td
+                  >{v.untrusted_title ?? "Bez tytułu"}<br
+                  />{v.published_at?.slice(0, 10)}</td
                 ><td>{videoTypes[v.creatorContentType] ?? "Nieznany"}</td><td
                   >{n(v.views)}</td
                 ><td>{n(v.engagedViews)}</td><td
@@ -544,7 +543,7 @@
         <summary
           >Utrzymanie uwagi · {reports.videos.find(
             (v) => v.video === reports?.retention?.video,
-          )?.untrusted_title ?? reports.retention.video}</summary
+          )?.untrusted_title ?? "Film z raportu"}</summary
         >
         <p>
           Ułamek długości filmu i stosunek odtworzeń fragmentu do wyświetleń.
@@ -564,64 +563,6 @@
       </details>
     {/if}
   </section>
-  {#if info}
-    <section>
-      <h2>Powiązania w Lightdesk</h2>
-      <p>
-        Ręczne wpisy lokalne, spoza YouTube. Nie sumuj ani nie porównuj
-        wskaźników różnych platform.
-      </p>
-      {#each Object.entries(info.links) as [id, post]}
-        <div class="bar">
-          <span
-            >{reports.videos.find((v) => v.video === id)?.untrusted_title ?? id} ↔
-            Instagram {post}</span
-          ><button
-            disabled={busy}
-            onclick={() =>
-              load("link", {
-                video: id,
-                media_id: null,
-                expected: post,
-                fetched: info?.data.fetched_at,
-              })}>Usuń powiązanie</button
-          >
-        </div>
-      {/each}
-      {#if shorts.length && posts.length}
-        <div class="line">
-          <label
-            >Short <select bind:value={video}
-              ><option value="">Wybierz film</option>{#each shorts as v}<option
-                  value={v.video}>{v.untrusted_title} · {v.video}</option
-                >{/each}</select
-            ></label
-          >
-          <label
-            >Instagram <select bind:value={media}
-              ><option value="">Wybierz publikację</option
-              >{#each posts as p}<option value={p.media_id}
-                  >{p.published_at.slice(0, 10)} · {p.title} · {p.media_id}</option
-                >{/each}</select
-            ></label
-          >
-          <button
-            disabled={busy || !video || !media}
-            onclick={() =>
-              load("link", {
-                video,
-                media_id: media,
-                expected: info?.links[video] ?? null,
-                fetched: info?.data.fetched_at,
-              })}>Powiąż lokalnie</button
-          >
-        </div>
-      {:else}<p>
-          Potrzebujesz filmu oznaczonego przez YouTube jako Short oraz własnej
-          publikacji z Instagrama.
-        </p>{/if}
-    </section>
-  {/if}
 {/if}
 
 <style>
@@ -643,11 +584,9 @@
     gap: 12px;
     flex-wrap: wrap;
   }
-  label,
-  select {
+  label {
     max-width: 100%;
   }
-  select,
   input[type="date"] {
     background: white;
     border: 1px solid var(--line);
@@ -655,10 +594,6 @@
     padding: 8px;
     font: inherit;
     color: inherit;
-  }
-  select {
-    display: block;
-    width: min(320px, 100%);
   }
   summary {
     font-weight: 600;

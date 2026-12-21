@@ -233,8 +233,9 @@ async fn save_page(
         }
     };
     let ids = page.videos();
-    tx.execute("INSERT INTO youtube_uploads(channel,video,scan)
-        SELECT DISTINCT channel,v,scan FROM youtube_history CROSS JOIN unnest($1::text[]) v WHERE binding=$2
+    tx.execute("INSERT INTO youtube_uploads(channel,video,scan,ref)
+        SELECT DISTINCT channel,v,scan,encode(sha256(convert_to(match_epoch||':'||v,'UTF8')),'hex')
+        FROM youtube_history JOIN youtube USING(channel) CROSS JOIN unnest($1::text[]) v WHERE binding=$2
         ON CONFLICT(video) DO UPDATE SET scan=excluded.scan,seen=now()",&[&ids,&binding]).await?;
     tx.execute("INSERT INTO youtube_history_jobs(channel,section,video)
         SELECT channel,s,video FROM youtube_uploads CROSS JOIN unnest(ARRAY['catalog','classification','videos','retention']) s
@@ -315,6 +316,20 @@ async fn run_job(
                     due=now()+CASE WHEN section='retention' THEN interval '14 days'
                     WHEN section='classification' OR year<$8 THEN interval '7 days' ELSE interval '1 day' END
                     WHERE id=$1",&[id,&data.items,&data.start,&data.end,&data.first,&data.last,&data.gaps,&source.end.year()]).await?;
+            }
+            if section == "catalog" {
+                let refreshed = tx
+                    .query(
+                        "SELECT video FROM youtube_history_jobs
+                    WHERE id=ANY($1) AND cardinality(items)>0",
+                        &[&ids],
+                    )
+                    .await?;
+                let videos = refreshed
+                    .iter()
+                    .map(|r| r.get::<_, &str>(0))
+                    .collect::<Vec<_>>();
+                matching::renew(&tx, &videos).await?;
             }
             tx.commit().await?;
         }
