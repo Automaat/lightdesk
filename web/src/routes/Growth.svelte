@@ -3,13 +3,8 @@
   import { request } from "./request";
   let { tests, portfolio }: { tests: () => void; portfolio: () => void } =
     $props();
-  const metrics = {
-    reach: "Zasięg",
-    saves: "Zapisania",
-    skip: "Pominięcia w 3 s",
-    shares: "Udostępnienia",
-    clicks: "Kliknięcia e-mail",
-  };
+  import TrendSource from "./TrendSource.svelte";
+  import { status, type Trend, type Update } from "./radar";
   const names = {
     home: "Start",
     work: "Portfolio",
@@ -32,7 +27,7 @@
     email_clicks: number;
     instagram_email_clicks: number;
   };
-  type Report = {
+  type Report = Update & {
     followers: number | null;
     change_7d: number | null;
     enquiries_28d: number;
@@ -59,14 +54,7 @@
         boundary_pct: number;
       };
     };
-    researched: string | null;
-    trends: {
-      untrusted_title: string;
-      untrusted_test: string;
-      metric: keyof typeof metrics;
-      source: string;
-      published: string;
-    }[];
+    trends: Trend[];
     campaigns_28d: {
       slug: string;
       untrusted_title: string | null;
@@ -161,24 +149,19 @@
       </details>
     {/if}
     <details>
-      <summary
-        >Radar trendów · {data.trends.length}
-        {#if data.researched}
-          · przegląd {data.researched}{/if}</summary
-      >
+      <summary>Radar trendów · {data.trends.length} · {status(data)}</summary>
+      <p class="foot">
+        Źródła zewnętrzne. Przegląd wygasa po 14 dniach, a artykuły po 90 dniach
+        od publikacji.
+      </p>
+      <div class="line">
+        <button disabled={busy} onclick={() => load()}>Wczytaj ponownie</button>
+        <button class="link" onclick={tests}>Zobacz rekomendacje →</button>
+      </div>
       {#each data.trends as trend}<article>
-          <strong>{trend.untrusted_title}</strong>
-          <p>{trend.untrusted_test}</p>
-          <small
-            >{metrics[trend.metric]} ·
-            <a target="_blank" rel="noopener noreferrer" href={trend.source}
-              >Źródło z {trend.published} ↗</a
-            ></small
-          >
+          <TrendSource {trend} />
         </article>
-      {:else}<p>
-          Brak aktualnego przeglądu. Po 14 dniach propozycje wygasają.
-        </p>{/each}
+      {/each}
     </details>
     <details>
       <summary

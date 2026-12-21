@@ -9,6 +9,8 @@ pub(crate) struct Report {
     state: &'static str,
     protocol: &'static str,
     reference: Option<Reference>,
+    #[serde(flatten)]
+    update: growth::Update,
     pub ideas: Vec<Idea>,
     youtube: Option<Youtube>,
 }
@@ -24,6 +26,8 @@ struct Reference {
 
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct Idea {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    untrusted_trend: Option<growth::Item>,
     observation: String,
     limitation: &'static str,
     design: Design,
@@ -75,6 +79,7 @@ fn proposal(format: &str, factor: Factor, observation: String, limitation: &'sta
         ),
     };
     Idea {
+        untrusted_trend: None,
         observation,
         limitation,
         repeat_test: None,
@@ -86,6 +91,70 @@ fn proposal(format: &str, factor: Factor, observation: String, limitation: &'sta
             variants: [a.into(), b.into()],
         },
     }
+}
+
+fn from_radar(mut items: Vec<growth::Item>) -> Vec<Idea> {
+    use growth::Focus;
+    items.sort_by_key(|item| item.age_days);
+    let mut ideas = Vec::new();
+    for focus in [Focus::Photography, Focus::Travel] {
+        let Some(index) = items
+            .iter()
+            .position(|item| item.trend.focus == Some(focus))
+        else {
+            continue;
+        };
+        let item = items.remove(index);
+        let (format, factor, fit) = match (focus, item.trend.metric.as_str()) {
+            (Focus::Photography, "skip") => (
+                "reel",
+                Factor::Opening,
+                "Fotografia · pokaż efekt sesji przed kulisami. Sprawdź czas oglądania osobno od pominięć.",
+            ),
+            (Focus::Travel, "skip") => (
+                "reel",
+                Factor::Opening,
+                "Podróże · porównaj widok z celu wyprawy z początkiem trasy. Mierz czas oglądania osobno od pominięć.",
+            ),
+            (Focus::Photography, "shares") => (
+                "image",
+                Factor::Presence,
+                "Fotografia · w tej samej kompozycji użyj sylwetki fotografa jako punktu odniesienia dla skali.",
+            ),
+            (Focus::Travel, "shares") => (
+                "carousel",
+                Factor::Presence,
+                "Podróże · sprawdź, czy obecność autora w pierwszym kadrze pomaga opowiedzieć o miejscu.",
+            ),
+            (Focus::Photography, _) => (
+                "carousel",
+                Factor::Exif,
+                "Fotografia · do zdjęć z sesji dodaj ustawienia, które pozwolą odtworzyć efekt. Sprawdź zapisy.",
+            ),
+            (Focus::Travel, _) => (
+                "carousel",
+                Factor::Series,
+                "Podróże · podziel trasę na etapy. Sprawdź zapisy relacji oznaczonych numerem odcinka.",
+            ),
+        };
+        let mut idea = proposal(
+            format,
+            factor,
+            fit.into(),
+            "Sygnał z rynku. Nie opisuje wyników konta. Test mierzy tylko wskazaną miarę na Instagramie.",
+        );
+        if focus == Focus::Travel && factor == Factor::Opening {
+            idea.design.hypothesis =
+                "Czy widok z celu wyprawy na początku wydłuży oglądanie?".into();
+            idea.design.variants = [
+                "Najpierw widok z celu".into(),
+                "Najpierw początek trasy".into(),
+            ];
+        }
+        idea.untrusted_trend = Some(item);
+        ideas.push(idea);
+    }
+    ideas
 }
 
 fn from_history(post: &Post, topic: Option<&str>, posts: &[Post]) -> (Reference, Idea) {
@@ -172,6 +241,7 @@ fn repeat(test: &Value) -> Option<Idea> {
     let design = &test["design"];
     let variant = ["A", "B"][i];
     Some(Idea {
+        untrusted_trend: None,
         observation: format!(
             "Test {id} · mediany po 7 dniach: A {:.2} (n={}), B {:.2} (n={}). Wyższe wartości w grupie {variant}, zakresy bez części wspólnej.",
             a["median"].as_f64()?,
@@ -272,11 +342,14 @@ pub(crate) async fn read(app: &App) -> Result<Report, Error> {
         }
         ideas.push(idea);
     }
+    let radar = growth::research(&tx).await?;
+    ideas.extend(from_radar(radar.trends));
     tx.commit().await?;
     Ok(Report {
         version: 1,
         state,
         reference,
+        update: radar.update,
         ideas,
         protocol: "Instagram · dla każdej hipotezy przygotuj po 3 nowe publikacje na wariant. Zmieniaj tylko wskazany czynnik, naprzemiennie A/B. Porównaj mediany po 7 dniach (±12 h), bez promocji. Zapisy, udostępnienia i obserwacje na 1000 odbiorców, oglądanie w sekundach na odbiorcę.",
         youtube: youtube(app).await?,
