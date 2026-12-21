@@ -15,7 +15,7 @@ fn rejects_unreviewed_creatives_and_bad_byte_ranges() {
     ] {
         assert_eq!(interval(s, 5), None);
     }
-    let mut request = json!({"version":"2","day":0,"kind":"story","focus":50,"order":[{"asset":"1","revision":"a"}]});
+    let mut request = json!({"version":"2","day":0,"kind":"story","audio":{"mode":"silent"},"focus":50,"order":[{"asset":"1","revision":"a"}]});
     let week = "2027-01-04".parse().unwrap();
     let mut plan = json!({"version":"2","approved":true,"cards":[{"slot":{"day":0,"asset":"1","revision":"a"}}],"choices":[
         {"trip":"1","asset":"1","revision":"a","kind":"video","ready":true},
@@ -24,6 +24,12 @@ fn rejects_unreviewed_creatives_and_bad_byte_ranges() {
         Job::new(week, p, serde_json::from_value(v.clone()).unwrap()).is_ok()
     };
     assert!(valid(&plan, &request));
+    let mut implicit = request.clone();
+    implicit.as_object_mut().unwrap().remove("audio");
+    assert!(!valid(&plan, &implicit));
+    request["cover"] = json!(1);
+    assert!(!valid(&plan, &request));
+    request["cover"] = json!(0);
     plan["approved"] = json!(false);
     assert!(!valid(&plan, &request));
     plan["approved"] = json!(true);
@@ -34,6 +40,17 @@ fn rejects_unreviewed_creatives_and_bad_byte_ranges() {
         .unwrap()
         .push(json!({"asset":"2","revision":"b"}));
     assert!(valid(&plan, &request));
+    let key = |v: &Value| {
+        Job::new(week, &plan, serde_json::from_value(v.clone()).unwrap())
+            .unwrap()
+            .key("library")
+    };
+    let original = key(&request);
+    request["cover"] = json!(1);
+    assert_ne!(original, key(&request));
+    request["cover"] = json!(0);
+    request["audio"] = json!({"mode":"music","licensed_sha256":hash(b"track")});
+    assert_ne!(original, key(&request));
     plan["choices"][1]["ready"] = json!(false);
     assert!(!valid(&plan, &request));
     for field in ["music", "effect", "path"] {
@@ -145,7 +162,32 @@ async fn database_snapshots_renders() {
     };
     let draft=update(json!({"version":"","change":{"action":"generate","settings":{"count":1,"language":"pl","goals":["print"],"pillars":["Test"]}}})).await.unwrap().0;
     let plan=update(json!({"version":draft["version"],"change":{"action":"approve","fingerprint":draft["fingerprint"]}})).await.unwrap().0;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let song = engine.cache.join("tone.mp3");
+    assert!(
+        Command::new(engine.tools.join("ffmpeg"))
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=7"
+            ])
+            .arg(&song)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let bytes = std::fs::read(song).unwrap();
     let request = |kind: &str, ids: &[&str]| {
+        let audio = match kind {
+            "still" | "carousel" => Value::Null,
+            "reel" => {
+                json!({"mode":"music","licensed_sha256":hash(&bytes),"mp3":STANDARD.encode(&bytes)})
+            }
+            _ => json!({"mode":"silent"}),
+        };
         let order: Vec<_> = ids
             .iter()
             .map(|id| {
@@ -159,7 +201,7 @@ async fn database_snapshots_renders() {
             })
             .collect();
         serde_json::from_value::<Request>(
-            json!({"kind":kind,"day":3,"version":plan["version"],"focus":50,"order":order}),
+            json!({"kind":kind,"audio":audio,"day":3,"version":plan["version"],"focus":50,"order":order}),
         )
         .unwrap()
     };
@@ -211,7 +253,7 @@ async fn database_snapshots_renders() {
         if kind == "reel" || kind == "makingof" {
             let video = db
                 .query_one(
-                    "SELECT bytes FROM creative_files WHERE version=$1 AND name='preview.mp4'",
+                    "SELECT bytes FROM creative_files WHERE version=$1 AND name='final.mp4'",
                     &[&id],
                 )
                 .await
@@ -220,7 +262,7 @@ async fn database_snapshots_renders() {
         }
         let files = db
             .query(
-                "SELECT name,bytes FROM creative_files WHERE version=$1 AND name<>'preview.mp4'",
+                "SELECT name,bytes FROM creative_files WHERE version=$1 AND name NOT IN ('preview.mp4','final.mp4')",
                 &[&id],
             )
             .await
@@ -450,6 +492,9 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
         .unwrap();
     assert_eq!(card().await["state"], "changed");
     let saved = approve().await;
+    assert_eq!(saved["intact"], true);
+    super::super::agent::tests::check_prepared(app, cfg, week, saved["creative"].as_str().unwrap())
+        .await;
     let channel_url = review.replace("/review", "/channels");
     let previous =
         super::super::publishing::channels::tests::export(&http, &channel_url, &db, &saved).await;
@@ -523,5 +568,17 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
         .await
         .unwrap();
     assert_eq!(cues["cues"][0]["text"], "A synthetic voice");
+    assert_eq!(swapped["audio"], "silent");
+    assert_eq!(swapped["cover"], 1);
+    assert_eq!(swapped["intact"], true);
+    db.execute(
+        "UPDATE creative_files SET bytes='broken' WHERE version=$1 AND name='final.mp4'",
+        &[&movie["version"].as_str().unwrap()],
+    )
+    .await
+    .unwrap();
+    let stale = card().await;
+    assert_eq!(stale["intact"], false);
+    assert_eq!(stale["ready"], false);
     worker.abort();
 }

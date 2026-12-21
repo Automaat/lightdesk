@@ -296,6 +296,8 @@ mod tests {
             goal: "print".into(),
             binding: "hidden".into(),
             creative: Some("hidden".into()),
+            audio: None,
+            cover: 0,
             format: "still".into(),
             facts: vec![Fact {
                 asset: "123".into(),

@@ -51,6 +51,8 @@ struct Review {
     goal: String,
     binding: String,
     creative: Option<String>,
+    audio: Option<String>,
+    cover: usize,
     format: String,
     facts: Vec<Fact>,
 }
@@ -308,6 +310,17 @@ fn prepare_card(
         goal: card["slot"]["goal"].as_str().ok_or(Error::Plan)?.into(),
         binding: String::new(),
         creative,
+        cover: selected
+            .and_then(|v| v["request"]["cover"].as_u64())
+            .map(|n| n as usize)
+            .unwrap_or(if format == "makingof" {
+                order.len() - 1
+            } else {
+                0
+            }),
+        audio: selected
+            .and_then(|v| v["request"]["audio"]["mode"].as_str())
+            .map(str::to_owned),
         format,
         facts,
     })
@@ -354,6 +367,12 @@ async fn save(
     let _guard = app.guard()?;
     let r = review(&app, scope, pos, lang).await?;
     if r.binding != input.binding {
+        return Err(Error::PlanChanged);
+    }
+    if input.approve
+        && let Some(id) = &r.creative
+        && !renders::intact(&app.connect().await?, id).await?
+    {
         return Err(Error::PlanChanged);
     }
     input.content.check(r.facts.len(), input.approve)?;

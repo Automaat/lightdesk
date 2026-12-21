@@ -18,6 +18,7 @@ struct Item {
     review: Review,
     channel: Option<&'static str>,
     ready: bool,
+    intact: bool,
     copy_approved: bool,
     count: usize,
     text: Option<super::Text>,
@@ -57,7 +58,11 @@ impl Item {
             .map_err(|_| Error::Database)?
             .map(|c| c.text);
         let approved = row.get::<_, Option<bool>>(2) == Some(true);
-        let ready = approved && account.is_some() && channel.is_some() && text.is_some();
+        let intact = match &r.creative {
+            Some(id) => renders::intact(db, id).await?,
+            None => false,
+        };
+        let ready = approved && account.is_some() && channel.is_some() && text.is_some() && intact;
         let evidence = renders::hash(
             json!([
                 "review-v1",
@@ -79,6 +84,7 @@ impl Item {
             review,
             channel,
             ready,
+            intact,
             text,
             evidence,
             version: row.get::<_, Option<String>>(3).unwrap_or_default(),
@@ -174,7 +180,7 @@ pub(super) async fn list(
         let r = &item.review;
         cards.push(
             json!({"day":r.day,"plan":r.plan,"creative":r.creative,"format":r.format,
-            "channel":item.channel,"count":item.count,"copyApproved":item.copy_approved,"text":item.text,"ready":item.ready,"expected":item.token(),
+            "intact":item.intact,"order": r.facts.iter().map(|f| &f.asset).collect::<Vec<_>>(), "cover":r.cover,"audio":r.audio,"channel":item.channel,"count":item.count,"copyApproved":item.copy_approved,"text":item.text,"ready":item.ready,"expected":item.token(),
             "state":item.state,"at":item.at}),
         );
     }

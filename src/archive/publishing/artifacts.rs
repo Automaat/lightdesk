@@ -40,8 +40,8 @@ pub(super) async fn collect(db: &tokio_postgres::Client, item: &Approved) -> Res
         "feed" => (1..=item.text.alt.len())
             .map(|i| format!("portrait-{i}.jpg"))
             .collect::<Vec<_>>(),
-        "reels" => vec!["preview.mp4".into(), "cover.jpg".into()],
-        "stories" => vec!["preview.mp4".into()],
+        "reels" => vec!["final.mp4".into(), "cover.jpg".into()],
+        "stories" => vec!["final.mp4".into()],
         _ => return Err(Error::Publication),
     };
     let mut files = verified(db, item).await?;

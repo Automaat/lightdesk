@@ -84,7 +84,9 @@ pub(super) fn build(
     let source = files.remove(&name).ok_or(Error::Channel)?;
     let (image, width, height) = crop(&source, v.channel, v.focus)?;
     let video = if v.channel.video() {
-        let bytes = files.remove("preview.mp4").ok_or(Error::Channel)?;
+        let bytes = files
+            .remove(if feed { "preview.mp4" } else { "final.mp4" })
+            .ok_or(Error::Channel)?;
         if bytes.len() > 96 * 1024 * 1024 || bytes.get(4..8) != Some(b"ftyp") {
             return Err(Error::Channel);
         }

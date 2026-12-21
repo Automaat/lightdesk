@@ -25,6 +25,8 @@
       kind: Kind;
       focus: number;
       order: Ref[];
+      cover?: number;
+      audio?: { mode: "silent" | "music"; licensed_sha256?: string };
     };
   };
   let {
@@ -37,7 +39,7 @@
     onPick: () => void;
     week: string;
     version: string;
-    slot: Ref & { day: number };
+    slot: Ref & { day: number; proposal?: { format: string } };
     choices: Choice[];
   } = $props();
   let started = $state(false),
@@ -48,6 +50,36 @@
     focus = $state(50),
     query = $state(""),
     order = $state<Choice[]>([]);
+  let sound = $state(""),
+    track = $state<File>(),
+    licensed = $state(false),
+    cover = $state("");
+  let movie = $derived(!["still", "carousel"].includes(kind));
+  let coverIndex = $derived(
+    cover
+      ? order.findIndex((a) => a.asset === cover)
+      : kind === "makingof"
+        ? order.length - 1
+        : 0,
+  );
+  let musicReady = $derived(
+    track && track.size > 0 && track.size <= 2800000 && licensed,
+  );
+  async function audio() {
+    if (!movie) return;
+    if (sound === "silent") return { mode: "silent" };
+    if (sound !== "music" || !track || !musicReady)
+      throw Error("Wybierz utwór i potwierdź prawa.");
+    const bytes = new Uint8Array(await track.arrayBuffer());
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const licensed_sha256 = Array.from(digest, (n) =>
+      n.toString(16).padStart(2, "0"),
+    ).join("");
+    let raw = "";
+    for (let i = 0; i < bytes.length; i += 16384)
+      raw += String.fromCharCode(...bytes.subarray(i, i + 16384));
+    return { mode: "music", licensed_sha256, mp3: btoa(raw) };
+  }
   let versions = $state<Variant[]>([]),
     active = $state(""),
     crop = $state("portrait"),
@@ -56,7 +88,10 @@
   let root = $derived("/api/plan/" + week + "/renders");
   let photos = $derived(order.filter((a) => a.kind !== "video").length);
   let valid = $derived(
-    order.length > 0 &&
+    (!movie ||
+      (coverIndex >= 0 &&
+        (sound === "silent" || (sound === "music" && musicReady)))) &&
+      order.length > 0 &&
       (kind === "still"
         ? photos === 1 && order.length === 1
         : kind === "carousel"
@@ -108,6 +143,8 @@
           day: slot.day,
           kind,
           focus,
+          cover: movie ? coverIndex : undefined,
+          audio: await audio(),
           order: order.map(({ asset, revision }) => ({ asset, revision })),
         });
         active = result.version;
@@ -138,10 +175,30 @@
       const first = choices.find((a) => a.asset === slot.asset);
       if (!first) return;
       order = [first];
-      kind = first.kind === "video" ? "reel" : "still";
+      kind =
+        first.kind === "video" || slot.proposal?.format === "reel"
+          ? "reel"
+          : slot.proposal?.format === "carousel"
+            ? "carousel"
+            : "still";
       started = true;
     }
     void load("list");
+  }
+  function edit(item: Variant) {
+    const req = item.request;
+    order = req.order.map((ref) =>
+      choices.find(
+        (a) => a.asset === ref.asset && a.revision === ref.revision,
+      )!,
+    );
+    kind = req.kind;
+    focus = req.focus;
+    cover =
+      order[req.cover ?? (kind === "makingof" ? order.length - 1 : 0)].asset;
+    sound = req.audio?.mode ?? "";
+    track = undefined;
+    licensed = false;
   }
   function add(a: Choice) {
     if (kind === "makingof" && photos) order.splice(order.length - 1, 0, a);
@@ -173,7 +230,9 @@
             onchange={(e) => {
               kind = e.currentTarget.value as Kind;
               order = order.filter((a) => a.asset === slot.asset);
-              query = "";
+              query = cover = sound = "";
+              track = undefined;
+              licensed = false;
             }}
           >
             {#each Object.entries(kinds) as [id, title]}
@@ -205,7 +264,10 @@
               >{/if}
             {#if a.asset !== slot.asset}<button
                 aria-label={"Usuń #" + a.asset}
-                onclick={() => order.splice(i, 1)}>×</button
+                onclick={() => {
+                  if (cover === a.asset) cover = "";
+                  order.splice(i, 1);
+                }}>×</button
               >{/if}
           </div>
         {/each}
@@ -236,10 +298,56 @@
             >{/if}
         </details>
       {/if}
+      {#if movie}
+        <label
+          >Okładka 9:16
+          <select bind:value={cover}
+            ><option value=""
+              >Automatycznie · {kind === "makingof" ? "ostatni" : "pierwszy"} kadr</option
+            >
+            {#each order as a, i}<option value={a.asset}
+                >{i + 1} · #{a.asset}</option
+              >{/each}</select
+          >
+        </label>
+        <label
+          >Dźwięk filmu końcowego
+          <select
+            bind:value={sound}
+            onchange={() => {
+              track = undefined;
+              licensed = false;
+            }}
+          >
+            <option value="">Wybierz dźwięk</option>
+            <option value="silent">Świadomie bez dźwięku</option>
+            <option value="music">Własny utwór MP3</option>
+          </select>
+        </label>
+        {#if sound === "music"}
+          <label
+            >Utwór od początku · maks. 2,8 MB, co najmniej długość filmu
+            <input
+              type="file"
+              accept=".mp3,audio/mpeg"
+              onchange={(e) => {
+                track = e.currentTarget.files?.[0];
+                licensed = false;
+              }}
+            />
+          </label>
+          {#if !track || !track.size || track.size > 2800000}<p class="foot">
+              Wybierz plik MP3 do 2,8 MB. Przy edycji wskaż go ponownie.
+            </p>
+          {:else}<label class="line"
+              ><input type="checkbox" bind:checked={licensed} />Potwierdzam
+              prawa do tego nagrania we wszystkich planowanych kanałach.</label
+            >{/if}
+        {/if}
+      {/if}
       <p class="foot">
-        Wyciszony podgląd z lokalnych kopii. Każdy film zaczyna się od początku
-        i trwa do 4 s. Zdjęcie trwa 3 s. Muzykę z licencją i efekty Instagrama
-        dodaj ręcznie.
+        Każdy film zaczyna się od początku i trwa do 4 s. Zdjęcie trwa 3 s.
+        Dźwięk źródłowy jest usuwany.
       </p>
       <button class="primary" disabled={!valid} onclick={() => load("render")}
         >{error ? "Ponów próbę" : "Przygotuj w Cinebase"}</button
@@ -266,13 +374,23 @@
     <p class="foot">
       Kolejność · {item.request.order.map((a) => "#" + a.asset).join(" → ")}
     </p>
+    <button disabled={busy} onclick={() => edit(item)}
+      >Edytuj jako nowy wariant</button
+    >
+    {#if !album}
+      <p>
+        Film końcowy · {item.request.audio?.mode === "music"
+          ? "muzyka · " + item.request.audio.licensed_sha256?.slice(0, 12)
+          : "świadoma cisza"}
+      </p>
+    {/if}
     {#key item.version}
       <video
-        muted
+        muted={album || item.request.audio?.mode === "silent"}
         controls
         playsinline
         preload="none"
-        src={base + "preview.mp4"}
+        src={base + (album ? "preview.mp4" : "final.mp4")}
         poster={base + (album ? "portrait-1.jpg" : "cover.jpg")}
       ></video>
     {/key}
@@ -286,7 +404,9 @@
         ></label
       >
       {#if !album}<a href={base + "cover.jpg"} download>Okładka 9:16</a>{/if}
-      <a href={base + "preview.mp4"} download>Podgląd MP4</a>
+      {#if !album}<a href={base + "final.mp4"} download>Film końcowy MP4</a
+        >{/if}
+      <a href={base + "preview.mp4"} download>Niemy podgląd MP4</a>
     </div>
     <div class="slides">
       {#each item.request.order.slice(0, album ? 10 : 1) as a, i}
@@ -300,6 +420,9 @@
       {/each}
     </div>
     {#if item.chosen}<strong>Wybrano do dalszej pracy</strong>{:else}
+      <p class="foot">
+        Wybór innej wersji cofnie akceptację tekstu i posta na ten dzień.
+      </p>
       <button disabled={busy} onclick={() => load("pick")}
         >Wybierz tę wersję</button
       >{/if}
