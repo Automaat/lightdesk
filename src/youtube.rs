@@ -202,7 +202,13 @@ async fn status(
         .start()
         .await?;
     let data = snapshot(&tx, false).await?;
-    let settings=tx.query_opt("SELECT channel IS NOT NULL,agents,CASE WHEN verified>now()-interval '28 days' THEN title END FROM youtube",&[]).await?;
+    let settings = tx
+        .query_opt(
+            "SELECT channel IS NOT NULL,agents,
+        CASE WHEN verified>now()-interval '28 days' THEN title END,connected_at FROM youtube",
+            &[],
+        )
+        .await?;
     let associations = if data.reports.is_some() {
         links(&tx).await?
     } else {
@@ -211,6 +217,7 @@ async fn status(
     Ok(Json(
         json!({"configured":service.0.is_some(),"connected":settings.as_ref().is_some_and(|r|r.get(0)),
         "agents":settings.as_ref().is_some_and(|r|r.get(1)),
+        "connected_at":settings.as_ref().and_then(|r|r.get::<_,Option<DateTime<Utc>>>(3)),
         "untrusted_title":settings.as_ref().and_then(|r|r.get::<_,Option<String>>(2)),
         "recent":Period::recent(today(&tx).await?),"data":data,"links":associations}),
     ))
@@ -262,9 +269,23 @@ async fn refresh(app: &App, service: &Service, manual: Option<Period>) -> Result
         Some(p) => p.dates(now)?,
         None => Period::recent(now),
     };
+    let expired = tx.query_opt(
+        "DELETE FROM youtube WHERE verified<=now()-interval '28 days' RETURNING channel,credential",
+        &[],
+    ).await?;
+    if let Some(row) = expired
+        && row.get::<_, Option<&str>>(0).is_some()
+    {
+        let problem = if revoke(service, &row).await {
+            "expired"
+        } else {
+            "expired_revoke_failed"
+        };
+        tx.execute("INSERT INTO youtube(problem) VALUES ($1)", &[&problem])
+            .await?;
+    }
     tx.batch_execute(
-        "DELETE FROM youtube WHERE verified<=now()-interval '28 days';
-        DELETE FROM youtube_links WHERE verified<=now()-interval '28 days';
+        "DELETE FROM youtube_links WHERE verified<=now()-interval '28 days';
         UPDATE youtube SET report=NULL,fetched=NULL WHERE fetched<=now()-interval '28 days';",
     )
     .await?;
@@ -315,6 +336,15 @@ async fn manual(
     Ok(Json(true))
 }
 
+async fn revoke(service: &Service, row: &Row) -> bool {
+    if let Some(g) = &service.0
+        && let Ok(token) = g.open(row)
+    {
+        return g.revoke(&token).await;
+    }
+    false
+}
+
 pub(crate) async fn forget(tx: &Transaction<'_>, service: &Service) -> Result<bool, Error> {
     lock(tx).await?;
     let row = tx
@@ -323,12 +353,7 @@ pub(crate) async fn forget(tx: &Transaction<'_>, service: &Service) -> Result<bo
     if let Some(row) = row
         && row.get::<_, Option<&str>>(0).is_some()
     {
-        if let Some(g) = &service.0
-            && let Ok(token) = g.open(&row)
-        {
-            return Ok(g.revoke(&token).await);
-        }
-        return Ok(false);
+        return Ok(revoke(service, &row).await);
     }
     Ok(true)
 }
@@ -347,25 +372,20 @@ async fn disconnect(
 #[derive(Deserialize)]
 struct Permission {
     enabled: bool,
-    expected: String,
+    connected_at: DateTime<Utc>,
 }
 
 async fn agents(State(app): State<App>, Json(p): Json<Permission>) -> Result<Json<bool>, Error> {
     let db = app.connect().await?;
     if db
         .execute(
-            "UPDATE youtube SET agents=$1 WHERE channel IS NOT NULL AND fetched=$2",
-            &[
-                &p.enabled,
-                &p.expected
-                    .parse::<DateTime<Utc>>()
-                    .map_err(|_| Error::YoutubeLink)?,
-            ],
+            "UPDATE youtube SET agents=$1 WHERE channel IS NOT NULL AND connected_at=$2",
+            &[&p.enabled, &p.connected_at],
         )
         .await?
         != 1
     {
-        return Err(Error::YoutubeLink);
+        return Err(Error::YoutubeChanged);
     }
     Ok(Json(true))
 }

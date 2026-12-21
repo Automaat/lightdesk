@@ -37,6 +37,7 @@ enum Error {
     Youtube,
     YoutubeDates,
     YoutubeLink,
+    YoutubeChanged,
     Revoked,
     Studio,
     CutChanged,
@@ -94,6 +95,10 @@ impl IntoResponse for Error {
             Self::YoutubeDates => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Wybierz do 90 zakończonych dni od 2019 r. według czasu pacyficznego.",
+            ),
+            Self::YoutubeChanged => (
+                StatusCode::CONFLICT,
+                "Połączenie YouTube uległo zmianie. Sprawdź kanał i ponów próbę.",
             ),
             Self::YoutubeLink => (
                 StatusCode::CONFLICT,

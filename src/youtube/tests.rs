@@ -163,6 +163,7 @@ async fn service(fake: Arc<Fake>) -> Service {
         .route("/revoke",post(|State(fake):State<Arc<Fake>>,Form(p):Form<Params>|async move{
             assert_eq!(p["token"],"synthetic-refresh");
             fake.revokes.fetch_add(1,Ordering::SeqCst);
+            if fake.mode.load(Ordering::SeqCst)==6 {return StatusCode::SERVICE_UNAVAILABLE}
             StatusCode::OK
         }))
         .route("/channels",get(|State(fake):State<Arc<Fake>>,Query(p):Query<Params>|async move{
@@ -267,6 +268,24 @@ async fn database_snapshots_youtube() {
         .unwrap()
         .get(0);
     assert!(!String::from_utf8_lossy(&encrypted).contains("synthetic-refresh"));
+    let connected = status().await;
+    assert!(connected["data"]["fetched_at"].is_null());
+    let permission = |enabled: bool| {
+        post("agents").json(&json!({"enabled":enabled,"connected_at":connected["connected_at"]}))
+    };
+    permission(false)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(status().await["agents"], false);
+    permission(true)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     refresh(&app, &svc, None).await.unwrap();
     assert_eq!(fake.calls.load(Ordering::SeqCst), 4);
     let initial = status().await;
@@ -352,8 +371,8 @@ async fn database_snapshots_youtube() {
         .get::<_, i64>(0),
         3
     );
-    post("agents")
-        .json(&json!({"enabled":false,"expected":fetched}))
+    assert_ne!(initial["data"]["fetched_at"], current["data"]["fetched_at"]);
+    permission(false)
         .send()
         .await
         .unwrap()
@@ -392,6 +411,10 @@ async fn database_snapshots_youtube() {
     assert_eq!(fake.revokes.load(Ordering::SeqCst), 1);
     fake.mode.store(0, Ordering::SeqCst);
     login(&base, &client, &fake).await;
+    assert_eq!(
+        permission(false).send().await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
     fake.mode.store(4, Ordering::SeqCst);
     assert!(matches!(
         refresh(&app, &svc, None).await,
@@ -421,6 +444,19 @@ async fn database_snapshots_youtube() {
     );
     refresh(&app, &svc, None).await.unwrap();
     assert_eq!(status().await["connected"], false);
+    assert_eq!(fake.revokes.load(Ordering::SeqCst), 3);
+    assert_eq!(status().await["data"]["problem"], "expired");
+    login(&base, &client, &fake).await;
+    db.batch_execute("UPDATE youtube SET verified=now()-interval '29 days'")
+        .await
+        .unwrap();
+    fake.mode.store(6, Ordering::SeqCst);
+    refresh(&app, &svc, None).await.unwrap();
+    let failed = status().await;
+    assert_eq!(failed["connected"], false);
+    assert_eq!(failed["data"]["problem"], "expired_revoke_failed");
+    assert_eq!(fake.revokes.load(Ordering::SeqCst), 4);
+    fake.mode.store(0, Ordering::SeqCst);
     login(&base, &client, &fake).await;
     let erase = listen(
         crate::sync::routes()
@@ -436,7 +472,7 @@ async fn database_snapshots_youtube() {
         .unwrap()
         .error_for_status()
         .unwrap();
-    assert_eq!(fake.revokes.load(Ordering::SeqCst), 3);
+    assert_eq!(fake.revokes.load(Ordering::SeqCst), 5);
     assert_eq!(status().await["connected"], false);
     db.batch_execute("DROP TABLE agent_reads").await.unwrap();
     assert_eq!(

@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS youtube (
   report text,
   CHECK ((channel IS NULL) = (credential IS NULL))
 );
+ALTER TABLE youtube ADD COLUMN IF NOT EXISTS connected_at timestamptz;
+UPDATE youtube SET connected_at=verified WHERE channel IS NOT NULL AND connected_at IS NULL;
 CREATE TABLE IF NOT EXISTS youtube_links (
   owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
   channel text NOT NULL REFERENCES youtube(channel) ON DELETE CASCADE,

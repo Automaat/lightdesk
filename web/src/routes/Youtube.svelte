@@ -39,6 +39,7 @@
   type Status = {
     configured: boolean;
     connected: boolean;
+    connected_at: string | null;
     agents: boolean;
     untrusted_title: string | null;
     links: Record<string, string>;
@@ -161,11 +162,15 @@
         · Następna próba {date(info.data.next_run)}{/if}
     </p>
     {#if info.data.problem}<p class="banner">
-        {info.data.problem === "revoked"
-          ? "Dostęp wygasł lub zmienił się kanał. Połącz ponownie."
-          : info.data.problem === "login"
-            ? "Logowanie nie powiodło się. Spróbuj ponownie."
-            : "Sprawdź połączenie, limity i włączenie obu API. Widoczny raport pochodzi z ostatniego udanego pobrania."}
+        {info.data.problem === "expired_revoke_failed"
+          ? "Po 28 dniach bez weryfikacji usunięto dane lokalne. Cofnij dostęp także w ustawieniach Google."
+          : info.data.problem === "expired"
+            ? "Po 28 dniach bez weryfikacji cofnięto dostęp i usunięto dane lokalne. Połącz ponownie."
+            : info.data.problem === "revoked"
+              ? "Dostęp wygasł lub zmienił się kanał. Połącz ponownie."
+              : info.data.problem === "login"
+                ? "Logowanie nie powiodło się. Spróbuj ponownie."
+                : "Sprawdź połączenie, limity i włączenie obu API. Widoczny raport pochodzi z ostatniego udanego pobrania."}
       </p>{/if}
     {#if info.data.stale}<p class="banner">
         Raport ma ponad 48 godzin. Pobierz aktualne dane przed planowaniem.
@@ -224,13 +229,13 @@
               void load("disconnect", {});
           }}>Odłącz i usuń dane</button
         >
-        {#if info.data.fetched_at}
+        {#if info.connected}
           <button
             disabled={busy}
             onclick={() =>
               load("agents", {
                 enabled: !info?.agents,
-                expected: info?.data.fetched_at,
+                connected_at: info?.connected_at,
               })}
             >{info.agents
               ? "Wyłącz odczyt YouTube dla agentów"

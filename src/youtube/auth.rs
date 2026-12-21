@@ -307,11 +307,17 @@ async fn callback(
         let refresh = grant.refresh.as_deref().ok_or(Error::Youtube)?;
         let channel = g.channel(&grant.access).await?;
         let encrypted = g.seal(&channel.id, refresh)?;
-        let sql="UPDATE youtube SET pending=NULL,channel=$1,credential=$2,next_run=now(),verified=now(),title=$3";
-        tx.execute(sql, &[&channel.id, &encrypted, &label(&channel.snippet.title)]).await?;
+        let sql = "UPDATE youtube SET pending=NULL,channel=$1,credential=$2,next_run=now(),
+                 verified=now(),title=$3,connected_at=now()";
+        tx.execute(
+            sql,
+            &[&channel.id, &encrypted, &label(&channel.snippet.title)],
+        )
+        .await?;
         tx.commit().await?;
         Ok::<_, Error>(())
-    }.await;
+    }
+    .await;
     if saved.is_err() {
         g.revoke(grant.refresh.as_deref().unwrap_or(&grant.access))
             .await;
