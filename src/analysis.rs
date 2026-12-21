@@ -7,7 +7,7 @@ use chrono::{DateTime, Datelike, Utc};
 use schemars::JsonSchema;
 
 mod history;
-pub(crate) use history::{Args, Page, agent_page};
+pub(crate) use history::{Args, Page, agent_page, label};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

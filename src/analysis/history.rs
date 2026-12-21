@@ -49,6 +49,19 @@ pub(crate) struct Example {
     confirmed_video_ref: Option<String>,
 }
 
+pub(crate) fn label(
+    media_id: &str,
+    field: &'static str,
+    text: Option<&str>,
+    withheld: &mut Vec<&'static str>,
+) -> Option<String> {
+    let clean = crate::youtube::history::safe_label(text?, &[media_id]);
+    if clean.is_none() {
+        withheld.push(field);
+    }
+    clean
+}
+
 pub(crate) async fn agent_page(app: &App, args: Args) -> Result<Page, Error> {
     let limit = usize::from(args.limit.unwrap_or(10));
     if !(1..=20).contains(&limit) {
@@ -86,13 +99,7 @@ pub(crate) async fn agent_page(app: &App, args: Args) -> Result<Page, Error> {
     };
     for row in data.rows.into_iter().skip(args.offset).take(limit) {
         let mut withheld = Vec::new();
-        let mut label = |field: &'static str, text: Option<&str>| {
-            let clean = crate::youtube::history::safe_label(text?, &[&row.media_id]);
-            if clean.is_none() {
-                withheld.push(field);
-            }
-            clean
-        };
+        let mut label = |field, text| label(&row.media_id, field, text, &mut withheld);
         page.rows.push(Example {
             published_at: row.published_at.to_rfc3339(),
             observed_at: row.observed_at.to_rfc3339(),

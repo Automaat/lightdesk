@@ -129,7 +129,7 @@
     {#if ig}
       <p>
         {ideas[ig.experiment]}
-        <button class="link" onclick={tests}>Eksperymenty →</button>
+        <button class="link" onclick={tests}>Strategia i eksperymenty →</button>
       </p>
       <details>
         <summary

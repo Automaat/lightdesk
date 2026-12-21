@@ -51,12 +51,13 @@ CREATE TABLE IF NOT EXISTS agent_reads (
   result_count integer CHECK (result_count BETWEEN 0 AND 20)
 );
 DO $$ BEGIN
-  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='agent_reads'::regclass AND conname='agent_reads_tools_v4') THEN
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='agent_reads'::regclass AND conname='agent_reads_tools_v5') THEN
+    ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tools_v4;
     ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tools_v3;
     ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tools_v2;
     ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tool_check;
     ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tools;
-    ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools_v4 CHECK(tool IN ('insights','search_library','weekly_plan','growth','cross_platform_insights','youtube_history','instagram_history'));
+    ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools_v5 CHECK(tool IN ('insights','search_library','weekly_plan','growth','cross_platform_insights','youtube_history','instagram_history','editorial_strategy'));
   END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS youtube (

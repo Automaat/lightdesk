@@ -176,6 +176,10 @@ async fn setup(app: &App, db: &tokio_postgres::Client) -> (Service, Arc<Fixture>
             )
             .route("/api/analysis", get(crate::analysis::read))
             .route(
+                "/api/agent/editorial-strategy",
+                get(crate::archive::agent::strategy),
+            )
+            .route(
                 "/api/agent/youtube-history",
                 get(crate::archive::agent::history),
             )

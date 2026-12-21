@@ -58,6 +58,37 @@ pub struct Brief {
     orders_28d: i64,
 }
 
+pub(crate) fn signal(posts: &[Post]) -> Option<(&'static str, String)> {
+    let g = analyze(posts)?;
+    let detail = match g.experiment.as_str() {
+        "opening" => {
+            let s = g.after_top_three?;
+            (
+                "opening",
+                format!(
+                    "Po pominięciu trzech największych zasięgów mediana zasięgu rolek przy pominięciach do {:.1}% wyniosła {:.0} (n={}), powyżej {:.0} (n={}).",
+                    s.boundary_pct, s.lower_reach, s.lower_n, s.higher_reach, s.higher_n
+                ),
+            )
+        }
+        "saves" => (
+            "saves",
+            format!(
+                "Trzy rolki zebrały {:.1}% zapisów wśród {} rolek z pomiarem.",
+                g.top_three_save_pct?, g.saves_n
+            ),
+        ),
+        _ => return None,
+    };
+    Some((
+        detail.0,
+        format!(
+            "Raport wzrostu · {} · {} Nieznana promocja wśród rolek i karuzel: {}.",
+            g.year, detail.1, g.unknown_promotion
+        ),
+    ))
+}
+
 fn analyze(posts: &[Post]) -> Option<Growth> {
     let last = posts.iter().map(|p| p.published_at).max()?;
     let year = last.year();
