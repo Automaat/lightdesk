@@ -331,6 +331,45 @@ CREATE INDEX IF NOT EXISTS publication_due ON publication_jobs(library,next_run)
 CREATE UNIQUE INDEX IF NOT EXISTS publication_slot ON publication_jobs(library,monday,day)
     WHERE live AND phase IN ('queued','processing','sending','published','uncertain');
 
+ALTER TABLE publication_jobs ADD COLUMN IF NOT EXISTS account text;
+CREATE TABLE IF NOT EXISTS manual_posts (
+    owner boolean NOT NULL DEFAULT true REFERENCES profile ON DELETE CASCADE,
+    account text NOT NULL,
+    library text NOT NULL,
+    monday date NOT NULL,
+    day smallint NOT NULL,
+    trips bigint[] NOT NULL,
+    approval text NOT NULL UNIQUE,
+    receipt text NOT NULL DEFAULT gen_random_uuid()::text,
+    format text NOT NULL,
+    exported_at timestamptz NOT NULL DEFAULT now(),
+    media text UNIQUE,
+    published_at timestamptz,
+    CHECK ((media IS NULL) = (published_at IS NULL)),
+    PRIMARY KEY(library,monday,day),
+    FOREIGN KEY(library,monday) REFERENCES weekly_plans ON DELETE CASCADE
+);
+
+CREATE OR REPLACE VIEW confirmed_posts AS
+    SELECT d.* FROM (
+        SELECT library,monday,day,trips,account,media,published_at FROM manual_posts WHERE media IS NOT NULL
+        UNION ALL
+        SELECT j.library,j.monday,j.day,j.trips,j.account,j.media,s.published_at
+        FROM publication_jobs j CROSS JOIN LATERAL (
+            SELECT published_at FROM snapshots WHERE media_id=j.media AND observed_at<=now()
+            ORDER BY observed_at DESC LIMIT 1
+        ) s WHERE j.live AND j.phase='published'
+    ) d JOIN profile p ON p.account_id=d.account JOIN instagram i USING(one)
+    WHERE NOT i.disabled AND p.account_id<>'100' AND d.published_at<=now();
+
+CREATE TABLE IF NOT EXISTS youtube_observations (
+    video text REFERENCES youtube_links(video) ON DELETE CASCADE,
+    observed_at timestamptz NOT NULL,
+    published_at timestamptz NOT NULL,
+    views bigint,
+    PRIMARY KEY(video,observed_at)
+);
+
 CREATE TABLE IF NOT EXISTS experiments (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,

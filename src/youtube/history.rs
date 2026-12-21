@@ -56,7 +56,8 @@ pub(super) async fn worker(app: App, service: Service) {
 }
 
 async fn claim(db: &Client) -> Result<Option<Row>, Error> {
-    db.batch_execute("DELETE FROM youtube_uploads WHERE seen<=now()-interval '28 days';
+    db.batch_execute("DELETE FROM youtube_observations WHERE observed_at<=now()-interval '28 days';
+        DELETE FROM youtube_uploads WHERE seen<=now()-interval '28 days';
         UPDATE youtube_history_jobs SET items=NULL,fetched=NULL,first_returned=NULL,last_returned=NULL,
             first_day=NULL,last_day=NULL,gaps=0,due=least(due,now())
             WHERE fetched<=now()-interval '28 days';
@@ -330,6 +331,16 @@ async fn run_job(
                     .map(|r| r.get::<_, &str>(0))
                     .collect::<Vec<_>>();
                 matching::renew(&tx, &videos).await?;
+                tx.execute(
+                    "INSERT INTO youtube_observations(video,observed_at,published_at,views)
+                    SELECT j.video,j.fetched,(items[1]::jsonb->>'published_at')::timestamptz,
+                           (items[1]::jsonb->>'viewCount')::bigint
+                    FROM youtube_history_jobs j JOIN youtube_links l USING(channel,video)
+                    WHERE j.id=ANY($1) AND items[1]::jsonb->>'published_at' IS NOT NULL
+                    ON CONFLICT DO NOTHING",
+                    &[&ids],
+                )
+                .await?;
             }
             tx.commit().await?;
         }

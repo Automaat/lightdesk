@@ -1,5 +1,7 @@
 pub(super) mod artifacts;
 pub(super) mod channels;
+mod manual;
+pub(crate) mod measurements;
 #[cfg(test)]
 pub(super) mod tests;
 mod worker;
@@ -18,6 +20,8 @@ pub(super) fn routes() -> Router<App> {
     Router::new()
         .route("/api/channels/example.zip", get(channels::example))
         .route("/api/plan/{week}/channels", post(channels::handle))
+        .route("/api/plan/{week}/manual", post(manual::handle))
+        .route("/api/plan/{week}/results", get(measurements::list))
         .route("/api/publications", get(list).post(control))
         .route("/api/plan/{week}/queue", post(enqueue))
 }
@@ -107,12 +111,19 @@ async fn enqueue(
             .preflight(&account, item.channel == "stories")
             .await?;
     }
-    let sql="INSERT INTO publication_jobs(library,monday,day,trips,approval,live,local_time,due,next_run)
-        SELECT c.library,c.monday,c.day,c.trips,$2,$3,$4,$5,$5 FROM creative_versions c
-        WHERE c.version=$1 AND c.chosen AND NOT (SELECT publishing_paused FROM instagram)
+    let sql="INSERT INTO publication_jobs(library,monday,day,trips,approval,live,local_time,due,next_run,account)
+        SELECT c.library,c.monday,c.day,c.trips,$2,$3,$4,$5,$5,$6 FROM creative_versions c
+        WHERE c.version=$1 AND c.chosen
+        AND (NOT $3 OR NOT EXISTS(SELECT FROM manual_posts m WHERE (m.library,m.monday,m.day)=(c.library,c.monday,c.day))) AND NOT (SELECT publishing_paused FROM instagram)
         ON CONFLICT DO NOTHING RETURNING id::text";
-    let args: &[&(dyn tokio_postgres::types::ToSql + Sync)] =
-        &[&item.creative, &req.expected, &req.live, &item.at, &due];
+    let args: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[
+        &item.creative,
+        &req.expected,
+        &req.live,
+        &item.at,
+        &due,
+        &account,
+    ];
     let row = match db.query_opt(sql, args).await? {
         Some(v) => v,
         None => db
@@ -135,7 +146,7 @@ async fn list(State(app): State<App>, scope: Scope) -> Reply {
         .get(0);
     let allowed: Vec<_> = cfg.trips.iter().copied().collect();
     let rows=db.query("SELECT id::text,monday,day,live,local_time,phase,problem,media,attempts,next_run,approval
-        FROM publication_jobs WHERE library=$1 AND trips <@ $2
+        FROM publication_jobs WHERE library=$1 AND trips <@ $2 AND (account IS NULL OR account=(SELECT account_id FROM profile))
         ORDER BY (phase IN ('queued','processing','sending','uncertain')) DESC,publication_jobs.id DESC",
         &[&cfg.library,&allowed]).await?;
     let jobs:Vec<Value>=rows.iter().map(|r|json!({

@@ -230,6 +230,8 @@ struct Card {
 pub(super) struct Plan {
     monday: String,
     plan_approved: bool,
+    results_truncated: bool,
+    publication_results: Vec<super::publishing::measurements::ResultRow>,
     days: Vec<Card>,
 }
 
@@ -435,7 +437,7 @@ impl Agent {
             .await?
             .0;
         let board = if plan["approved"] == true {
-            super::copy::reviewed(&self.read, scope, week).await?
+            super::copy::reviewed(&self.read, scope.clone(), week).await?
         } else {
             serde_json::Value::Null
         };
@@ -491,6 +493,14 @@ impl Agent {
         let mut result = Plan {
             monday: args.monday,
             plan_approved: plan["approved"] == true,
+            results_truncated: false,
+            publication_results: super::publishing::measurements::read(
+                &self.read,
+                scope.0.as_deref().ok_or(Error::Archive)?,
+                week,
+                true,
+            )
+            .await?,
             days,
         };
         while serde_json::to_vec(&result).map_err(|_| Error::Plan)?.len() > MAX_BYTES {
@@ -499,7 +509,10 @@ impl Agent {
                 .iter_mut()
                 .max_by_key(|day| day.alternatives.len())
                 .ok_or(Error::Plan)?;
-            longest.alternatives.pop().ok_or(Error::Plan)?;
+            if longest.alternatives.pop().is_none() {
+                result.results_truncated = true;
+                result.publication_results.pop().ok_or(Error::Plan)?;
+            }
         }
         Ok(result)
     }

@@ -138,12 +138,13 @@ pub(super) async fn describe(
     tx: &Transaction<'_>,
     cards: &mut [Value],
     week: NaiveDate,
+    cfg: &crate::archive::Config,
 ) -> Result<(), Error> {
     if !cards.iter().any(|c| c["slot"]["proposal"].is_object()) {
         return Ok(());
     }
     let mut ideas = if week + Duration::days(6) >= chrono::Local::now().date_naive() {
-        strategy::weekly(tx).await?
+        strategy::weekly(tx, cfg).await?
     } else {
         Vec::new()
     };

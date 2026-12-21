@@ -259,6 +259,7 @@ mod tests {
               INSERT INTO youtube(channel,credential) VALUES ('private','fake');
               INSERT INTO youtube_links(channel,video,media_id) VALUES ('private','test','123');
               INSERT INTO youtube_rejections(channel,video,media_id) VALUES ('private','test','456');
+              INSERT INTO youtube_observations(video,observed_at,published_at,views) VALUES ('test',now(),now(),42);
               INSERT INTO youtube_history(channel) VALUES ('private');
               INSERT INTO youtube_uploads(channel,video,scan) VALUES ('private','test',1);
               INSERT INTO youtube_history_jobs(channel,section,video) VALUES ('private','catalog','test');
@@ -272,7 +273,7 @@ mod tests {
                 "SELECT 1 / (EXISTS(SELECT FROM profile WHERE account_id='999')
               AND EXISTS(SELECT FROM instagram WHERE publishing_paused AND disabled AND NOT scheduled)
               AND NOT EXISTS(SELECT FROM youtube) AND NOT EXISTS(SELECT FROM youtube_links)
-              AND NOT EXISTS(SELECT FROM youtube_rejections)
+              AND NOT EXISTS(SELECT FROM youtube_rejections) AND NOT EXISTS(SELECT FROM youtube_observations)
               AND NOT EXISTS(SELECT FROM youtube_history) AND NOT EXISTS(SELECT FROM youtube_uploads)
               AND NOT EXISTS(SELECT FROM youtube_history_jobs)
               AND (SELECT count(*) FROM publication_jobs WHERE phase='cancelled')=2
