@@ -1,3 +1,4 @@
+mod monday;
 use super::*;
 use cinebase_catalog::{Catalog, Moment, Trip, inventory};
 use std::process::Command;
@@ -93,7 +94,8 @@ fn synthetic(engine: &Engine) -> Config {
             &[Moment {
                 start_ms: 0,
                 end_ms: 1000,
-                preview: vec![255, 216, id as u8, 255, 217],
+                preview: std::fs::read(engine.cache.join(if id == 2 { "2.jpg" } else { "1.jpg" }))
+                    .unwrap(),
                 transcript: String::new(),
                 labels: String::new(),
                 embedding: vec![1.0],
@@ -375,6 +377,7 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
         }),
         None,
     )
+    .merge(crate::sync::routes())
     .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!(
@@ -486,11 +489,59 @@ async fn check_copy_order(app: &App, cfg: &Config, week: NaiveDate) {
     .await
     .unwrap();
     assert_eq!(card().await["state"], "changed");
-    approve().await;
+    let before = approve().await;
+    super::super::publishing::tests::queue(app, cfg, week, &before).await;
+    let refused = |c: &Value| {
+        http.post(review.replace("/review", "/queue"))
+            .json(&json!({"expected":c["expected"]}))
+            .send()
+    };
+    let endpoint = review.split("/api/").next().unwrap();
+    http.post(format!("{endpoint}/api/instagram/disconnect"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(refused(&before).await.unwrap().status(), 409);
+    assert_eq!(card().await["ready"], false);
+    assert_eq!(
+        db.query_one(
+            "SELECT phase FROM publication_jobs ORDER BY id DESC LIMIT 1",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, &str>(0),
+        "cancelled"
+    );
+    db.execute("UPDATE instagram SET disabled=false", &[])
+        .await
+        .unwrap();
+    assert_eq!(refused(&before).await.unwrap().status(), 409);
+    let account_a = approve().await;
+    let job = super::super::publishing::tests::queue(app, cfg, week, &account_a).await;
     db.execute("UPDATE profile SET account_id='43'", &[])
         .await
         .unwrap();
     assert_eq!(card().await["state"], "changed");
+    assert_eq!(refused(&account_a).await.unwrap().status(), 409);
+    super::super::publishing::tests::simulate(
+        app,
+        Arc::new(cfg.clone()),
+        "2099-01-07T22:30:01Z".parse().unwrap(),
+    )
+    .await;
+    assert_eq!(
+        db.query_one(
+            "SELECT phase FROM publication_jobs WHERE id::text=$1",
+            &[&job]
+        )
+        .await
+        .unwrap()
+        .get::<_, &str>(0),
+        "blocked"
+    );
     let saved = approve().await;
     assert_eq!(saved["intact"], true);
     super::super::agent::tests::check_prepared(app, cfg, week, saved["creative"].as_str().unwrap())

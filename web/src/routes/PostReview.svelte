@@ -50,6 +50,7 @@
     cards,
     edit,
     busy = $bindable(),
+    refreshResults,
     elapsed = $bindable(),
     queue,
   }: {
@@ -58,6 +59,7 @@
     cards: Card[];
     edit: (d: number) => void;
     busy: boolean;
+    refreshResults: () => void;
     elapsed: Record<string, number>;
     queue: Publications;
   } = $props();
@@ -168,6 +170,31 @@
         const target = document.getElementById("post-review-" + change.day);
         (target ?? status)?.focus({ preventScroll: !!target });
       }
+    }
+  }
+  async function download(expected: string) {
+    if (busy) return;
+    busy = true;
+    error = message = "";
+    try {
+      const result = await fetch("/api/plan/" + week + "/manual", {
+        method: "POST",
+        headers: { "X-Lightdesk": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "export", expected }),
+      });
+      if (!result.ok) throw Error(await result.text());
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await result.blob());
+      a.download = "lightdesk-instagram.zip";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      message =
+        "Pobrano paczkę. Po publikacji potwierdź post w sekcji Wyniki tygodnia.";
+      refreshResults();
+    } catch (e) {
+      error = e instanceof Error ? e.message : "Nie udało się pobrać paczki.";
+    } finally {
+      busy = false;
     }
   }
   function decide(
@@ -370,35 +397,15 @@
             queue.data?.jobs.filter((j) => j.approval === item.expected) ?? []}
           {@const localTime =
             item.at.slice(0, 16).replace("T", " ") + " UTC" + item.at.slice(19)}
-          {@const caption = [item.text.hook, item.text.caption, item.text.cta]
-            .filter((s) => s.trim())
-            .join("\n\n")}
-          <details class="handoff">
-            <summary>Pobierz do publikacji ręcznej</summary>
-            <div class="line">
-              {#if item.channel === "feed"}
-                {#each item.text.alt as _, i}
-                  <a
-                    download={"slide-" + (i + 1) + ".jpg"}
-                    href={base + "portrait-" + (i + 1) + ".jpg"}
-                    >Slajd {i + 1} ↓</a
-                  >
-                {/each}
-              {:else}
-                <a download="video.mp4" href={base + "final.mp4"}>Film ↓</a>
-                <a download="cover.jpg" href={base + "cover.jpg"}>Okładka ↓</a>
-              {/if}
-              <a
-                download="post.txt"
-                href={"data:text/plain;charset=utf-8," +
-                  encodeURIComponent(
-                    caption +
-                      "\n\n" +
-                      item.text.alt.map((s, i) => i + 1 + ". " + s).join("\n"),
-                  )}>Tekst i opisy ↓</a
-              >
-            </div>
-          </details>
+          <div class="handoff">
+            <button disabled={busy} onclick={() => download(item.expected)}
+              >Pobierz do publikacji ręcznej · ZIP</button
+            >
+            <p class="foot">
+              Paczka blokuje automatyczną wysyłkę tego wpisu. Po publikacji
+              potwierdź post w wynikach tygodnia.
+            </p>
+          </div>
           {#key item.expected}
             <Channels
               {week}
@@ -471,12 +478,6 @@
   .handoff {
     margin: 12px 0;
     border-top: 1px solid var(--line);
-  }
-  .handoff a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    padding: 0 6px;
   }
   section {
     overflow-wrap: anywhere;

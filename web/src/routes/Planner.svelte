@@ -10,6 +10,8 @@
   import { factors, metrics, formats, format, type Hint } from "./experiments";
   import Creative from "./Creative.svelte";
   import CopyEditor from "./CopyEditor.svelte";
+  import Results from "./Results.svelte";
+  let results = $state<Results>();
   import PublicationQueue from "./PublicationQueue.svelte";
   import { Publications } from "./publications.svelte";
   const queue = new Publications();
@@ -324,6 +326,9 @@
     {#if busy}<p role="status">Aktualizuję tydzień…</p>{/if}
     {#if data}
       {@const plan = data}
+      {#key week}
+        <Results {week} bind:this={results} />
+      {/key}
       {#if plan.cards.some((c) => c.slot.proposal)}
         <p class="banner">
           Propozycje na ten tydzień · godziny lokalne. Akceptacja dotyczy tylko
@@ -357,6 +362,7 @@
           {#if reviewing && !busy}
             {#key plan.version}
               <PostReview
+                refreshResults={() => void results?.load()}
                 {queue}
                 {week}
                 version={plan.version}

@@ -536,6 +536,11 @@ pub(super) async fn prepare(State(app): State<App>, scope: Scope) -> Reply {
     access(app, scope, automatic::monday(now), None, Some(now)).await
 }
 
+#[cfg(test)]
+pub(super) async fn monday_fixture(app: App, scope: Scope, week: NaiveDate) -> Reply {
+    access(app, scope, week, None, week.and_hms_opt(8, 0, 0)).await
+}
+
 async fn access(
     app: App,
     scope: Scope,
@@ -604,7 +609,7 @@ async fn access(
     if writing {
         let occupied = automatic::occupied(&tx, week, &cfg.library).await?;
         if let Some(now) = prepare {
-            let ideas = crate::experiments::strategy::weekly(&tx).await?;
+            let ideas = crate::experiments::strategy::weekly(&tx, &cfg).await?;
             let draft = automatic::generate(&pool, now, &occupied, &ideas);
             if draft.slots.is_empty() {
                 return Ok(Json(json!({"week":week,"created":false})));
@@ -664,7 +669,7 @@ async fn access(
             card["recently_planned"] = json!(item.is_some_and(|a| pool.reused(a)));
             card["alternatives"] = json!(pool.suggestions(slot, &draft.slots));
         }
-        automatic::describe(&tx, cards, week).await?;
+        automatic::describe(&tx, cards, week, &cfg).await?;
     }
     // Advice is separate from the approval fingerprint and never edits a saved plan.
     let today = chrono::Utc::now().date_naive();

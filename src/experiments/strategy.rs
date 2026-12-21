@@ -26,6 +26,8 @@ struct Reference {
 
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct Idea {
+    #[serde(skip)]
+    confirmed_result: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     untrusted_trend: Option<growth::Item>,
     observation: String,
@@ -79,6 +81,7 @@ fn proposal(format: &str, factor: Factor, observation: String, limitation: &'sta
         ),
     };
     Idea {
+        confirmed_result: false,
         untrusted_trend: None,
         observation,
         limitation,
@@ -241,6 +244,7 @@ fn repeat(test: &Value) -> Option<Idea> {
     let design = &test["design"];
     let variant = ["A", "B"][i];
     Some(Idea {
+        confirmed_result: false,
         untrusted_trend: None,
         observation: format!(
             "Test {id} · mediany po 7 dniach: A {:.2} (n={}), B {:.2} (n={}). Wyższe wartości w grupie {variant}, zakresy bez części wspólnej.",
@@ -300,7 +304,8 @@ pub(crate) async fn read(app: &App) -> Result<Report, Error> {
         .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
         .start()
         .await?;
-    let mut report = instagram(&tx).await?;
+    let cfg = crate::archive::Config::load().ok().flatten();
+    let mut report = instagram(&tx, cfg.as_ref()).await?;
     tx.commit().await?;
     report.youtube = youtube(app).await?;
     Ok(report)
@@ -311,8 +316,11 @@ pub(crate) struct Suggestion {
     pub reason: String,
 }
 
-pub(crate) async fn weekly(tx: &tokio_postgres::Transaction<'_>) -> Result<Vec<Suggestion>, Error> {
-    let mut ideas = instagram(tx).await?.ideas;
+pub(crate) async fn weekly(
+    tx: &tokio_postgres::Transaction<'_>,
+    cfg: &crate::archive::Config,
+) -> Result<Vec<Suggestion>, Error> {
+    let mut ideas = instagram(tx, Some(cfg)).await?.ideas;
     ideas.sort_by_key(|idea| idea.untrusted_trend.is_none());
     Ok(ideas
         .into_iter()
@@ -320,6 +328,8 @@ pub(crate) async fn weekly(tx: &tokio_postgres::Transaction<'_>) -> Result<Vec<S
             format: idea.design.format,
             reason: if idea.untrusted_trend.is_some() {
                 format!("Radar · {}", idea.observation)
+            } else if idea.confirmed_result {
+                idea.observation
             } else {
                 format!("Hipoteza z historii konta · {}", idea.design.hypothesis)
             },
@@ -327,9 +337,44 @@ pub(crate) async fn weekly(tx: &tokio_postgres::Transaction<'_>) -> Result<Vec<S
         .collect())
 }
 
-async fn instagram(tx: &tokio_postgres::Transaction<'_>) -> Result<Report, Error> {
+async fn follow_up(
+    tx: &tokio_postgres::Transaction<'_>,
+    cfg: &crate::archive::Config,
+) -> Result<Option<Idea>, Error> {
+    let trips: Vec<_> = cfg.trips.iter().copied().collect();
+    let row=tx.query_opt("SELECT s.format,s.saves,s.reach FROM confirmed_posts p
+        CROSS JOIN LATERAL (SELECT format,saves,reach,boosted FROM snapshots WHERE media_id=p.media AND published_at=p.published_at
+            AND observed_at BETWEEN p.published_at+interval '168 hours' AND least(now(),p.published_at+interval '180 hours')
+            AND num_nonnulls(reach,saves,shares)>0 ORDER BY observed_at LIMIT 1) s
+        WHERE p.library=$1 AND p.trips <@ $2 AND s.boosted IS FALSE AND s.reach>0 AND s.saves IS NOT NULL
+        ORDER BY p.published_at DESC,p.media LIMIT 1",&[&cfg.library,&trips]).await?;
+    Ok(row.map(|r| {
+        let mut idea = proposal(
+            r.get(0),
+            Factor::Series,
+            format!(
+                "Po 7 dniach · {} zapisów, zasięg {}. Sprawdź kolejny odcinek z numerem serii.",
+                r.get::<_, i64>(1),
+                r.get::<_, i64>(2)
+            ),
+            "Jedna potwierdzona publikacja organiczna. Nie dowodzi skuteczności serii.",
+        );
+        idea.confirmed_result = true;
+        idea
+    }))
+}
+
+async fn instagram(
+    tx: &tokio_postgres::Transaction<'_>,
+    cfg: Option<&crate::archive::Config>,
+) -> Result<Report, Error> {
     let posts = latest_in(tx).await?;
     let mut ideas = Vec::new();
+    if let Some(cfg) = cfg
+        && let Some(idea) = follow_up(tx, cfg).await?
+    {
+        ideas.push(idea);
+    }
     let mut reference = None;
     let mut state = "insufficient";
     if let Some(post) = posts.iter().find(|p| p.boosted != Some(true)) {

@@ -214,7 +214,7 @@ pub(super) async fn example() -> Result<Response, Error> {
     Ok(download("newsletter-demo", bytes.clone()))
 }
 
-fn download(channel: &str, bytes: Vec<u8>) -> Response {
+pub(super) fn download(channel: &str, bytes: Vec<u8>) -> Response {
     (
         [
             ("content-type", "application/zip".to_string()),

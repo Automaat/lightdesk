@@ -311,6 +311,11 @@ async fn forget(
     let mut db = app.connect().await?;
     let tx = db.transaction().await?;
     tx.execute(
+        "DELETE FROM manual_posts WHERE library=$1 AND $2=ANY(trips)",
+        &[&cfg.library, &trip],
+    )
+    .await?;
+    tx.execute(
         "DELETE FROM publication_jobs WHERE library=$1 AND $2=ANY(trips)",
         &[&cfg.library, &trip],
     )
