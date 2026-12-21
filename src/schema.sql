@@ -51,10 +51,11 @@ CREATE TABLE IF NOT EXISTS agent_reads (
   result_count integer CHECK (result_count BETWEEN 0 AND 20)
 );
 DO $$ BEGIN
-  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='agent_reads'::regclass AND conname='agent_reads_tools_v2') THEN
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='agent_reads'::regclass AND conname='agent_reads_tools_v3') THEN
+    ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tools_v2;
     ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tool_check;
     ALTER TABLE agent_reads DROP CONSTRAINT IF EXISTS agent_reads_tools;
-    ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools_v2 CHECK(tool IN ('insights','search_library','weekly_plan','growth','cross_platform_insights'));
+    ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools_v3 CHECK(tool IN ('insights','search_library','weekly_plan','growth','cross_platform_insights','youtube_history'));
   END IF;
 END $$;
 CREATE TABLE IF NOT EXISTS youtube (
@@ -73,6 +74,52 @@ CREATE TABLE IF NOT EXISTS youtube (
 );
 ALTER TABLE youtube ADD COLUMN IF NOT EXISTS connected_at timestamptz;
 UPDATE youtube SET connected_at=verified WHERE channel IS NOT NULL AND connected_at IS NULL;
+CREATE TABLE IF NOT EXISTS youtube_history (
+  channel text PRIMARY KEY REFERENCES youtube(channel) ON DELETE CASCADE,
+  binding text NOT NULL DEFAULT gen_random_uuid()::text,
+  next_run timestamptz NOT NULL DEFAULT now(),
+  problem text,
+  failures integer NOT NULL DEFAULT 0,
+  started date,
+  started_at timestamptz,
+  scan bigint NOT NULL DEFAULT 1,
+  completed_scan bigint NOT NULL DEFAULT 0,
+  gaps integer NOT NULL DEFAULT 0,
+  page_token text,
+  pages integer NOT NULL DEFAULT 0,
+  expected integer,
+  scanned_at timestamptz,
+  page_due timestamptz NOT NULL DEFAULT now(),
+  page_failures integer NOT NULL DEFAULT 0,
+  page_updated timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS youtube_uploads (
+  channel text NOT NULL REFERENCES youtube_history(channel) ON DELETE CASCADE,
+  video text PRIMARY KEY,
+  ref text UNIQUE NOT NULL DEFAULT gen_random_uuid()::text,
+  scan bigint NOT NULL,
+  seen timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS youtube_history_jobs (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  channel text NOT NULL REFERENCES youtube_history(channel) ON DELETE CASCADE,
+  section text NOT NULL,
+  video text REFERENCES youtube_uploads(video) ON DELETE CASCADE,
+  year integer,
+  due timestamptz NOT NULL DEFAULT now(),
+  failures integer NOT NULL DEFAULT 0,
+  problem text,
+  fetched timestamptz,
+  first_day date,
+  last_day date,
+  first_returned text,
+  last_returned text,
+  gaps integer NOT NULL DEFAULT 0,
+  items text[],
+  UNIQUE NULLS NOT DISTINCT(channel,section,year,video)
+);
+CREATE INDEX IF NOT EXISTS youtube_due ON youtube_history_jobs(section,due,id);
+CREATE INDEX IF NOT EXISTS youtube_subject ON youtube_history_jobs(video);
 CREATE TABLE IF NOT EXISTS youtube_links (
   owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
   channel text NOT NULL REFERENCES youtube(channel) ON DELETE CASCADE,

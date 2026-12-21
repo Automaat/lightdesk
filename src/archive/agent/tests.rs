@@ -18,7 +18,8 @@ fn only_typed_reads() {
             "growth",
             "insights",
             "search_library",
-            "weekly_plan"
+            "weekly_plan",
+            "youtube_history"
         ]
     );
     for tool in tools {
@@ -49,6 +50,7 @@ async fn wire(agent: Agent, expected: Option<serde_json::Value>) {
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"insights","arguments":{"limit":1}}}),
         json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"cross_platform_insights","arguments":{}}}),
+        json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"youtube_history","arguments":{}}}),
         json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"publish","arguments":{}}}),
         json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search_library","arguments":{"publish":true}}}),
     ];
@@ -70,7 +72,17 @@ async fn wire(agent: Agent, expected: Option<serde_json::Value>) {
         let result = &reply["result"];
         match msg["id"].as_i64().unwrap() {
             1 => assert!(result["capabilities"]["tools"].is_object()),
-            2 => assert_eq!(result["tools"].as_array().unwrap().len(), 5),
+            2 => assert_eq!(result["tools"].as_array().unwrap().len(), 6),
+            7 => {
+                assert_eq!(result["structuredContent"]["version"], 1);
+                assert_eq!(result["structuredContent"]["section"], "overview");
+                assert!(
+                    result["structuredContent"]["rows"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty()
+                );
+            }
             6 => {
                 assert_eq!(result["structuredContent"]["version"], 1);
                 if let Some(value) = &expected {
@@ -274,7 +286,7 @@ async fn database_snapshots_agent() {
         )
         .await
         .unwrap();
-    assert_eq!(counts.get::<_, i64>(0), 14);
+    assert_eq!(counts.get::<_, i64>(0), 15);
     assert_eq!(counts.get::<_, i64>(1), 3);
     assert_eq!(counts.get::<_, i64>(2), 0);
     db.batch_execute("INSERT INTO agent_reads(tool) SELECT 'insights' FROM generate_series(1,520)")

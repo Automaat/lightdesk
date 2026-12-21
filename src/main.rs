@@ -550,6 +550,7 @@ async fn main() -> Result<()> {
     let youtube = youtube::Service::load();
     let routes = Router::new()
         .merge(youtube.routes())
+        .route("/api/agent/youtube-history", get(archive::agent::history))
         .route(
             "/api/agent/cross-platform-insights",
             get(archive::agent::cross_platform),

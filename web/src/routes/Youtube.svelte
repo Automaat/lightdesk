@@ -37,6 +37,35 @@
     failed: string[];
   };
   type Status = {
+    history: {
+      channel_start: string | null;
+      uploads: number;
+      expected: number | null;
+      pages: number;
+      more: boolean;
+      last_scan: string | null;
+      page_failures: number;
+      page_due: string;
+      next_run: string;
+      problem: string | null;
+      sections: Record<
+        string,
+        {
+          jobs: number;
+          fetched: number;
+          empty: number;
+          failed: number;
+          due: string;
+          rows: number | null;
+          missing_dates: number | null;
+          requested_start: string | null;
+          requested_end: string | null;
+          first_returned: string | null;
+          last_returned: string | null;
+          errors: string[] | null;
+        }
+      >;
+    } | null;
     configured: boolean;
     connected: boolean;
     connected_at: string | null;
@@ -70,6 +99,13 @@
     traffic: "źródła ruchu",
     metadata: "opisy filmów",
     retention: "utrzymanie uwagi",
+    catalog: "katalog",
+    days: "dni",
+    months: "miesiące",
+    devices: "urządzenia",
+    countries: "kraje",
+    operating_systems: "systemy operacyjne",
+    subscribed_status: "status subskrypcji",
   };
   const videoTypes: Record<string, string> = {
     SHORTS: "Short",
@@ -93,6 +129,14 @@
     video = $state(""),
     media = $state("");
   const reports = $derived(info?.data.reports);
+  const history = $derived(info?.history);
+  const coverage = $derived(Object.entries(history?.sections ?? {}));
+  const problems: Record<string, string> = {
+    transport: "połączenie lub czas oczekiwania",
+    http: "błąd HTTP",
+    quota: "limit API",
+    invalid: "nieprawidłowa odpowiedź",
+  };
   const shorts = $derived(
     reports?.videos.filter(
       (v) => v.creatorContentType === "SHORTS" && v.untrusted_title,
@@ -146,7 +190,11 @@
     const timer = setInterval(() => {
       if (
         (info && ["pending", "busy"].includes(info.data.state)) ||
-        (info?.connected && !info.data.fetched_at && !info.data.problem)
+        (info?.connected &&
+          ((!info.data.fetched_at && !info.data.problem) ||
+            !history ||
+            history.more ||
+            coverage.some(([, s]) => s.fetched + s.failed < s.jobs)))
       )
         void load();
     }, 5000);
@@ -196,9 +244,11 @@
       <p>
         Odczytujemy kanał, opisy filmów i statystyki do planowania publikacji.
         Codziennie pobieramy ostatnie 28 dni z dwudniowym opóźnieniem. Raport i
-        ręczne powiązania przechowujemy lokalnie do 28 dni bez odświeżenia.
-        Token odświeżania jest szyfrowany. Bez publikowania, reklam i śledzących
-        plików cookie.
+        ręczne powiązania przechowujemy lokalnie do 28 dni bez odświeżenia. W
+        tle pobieramy też katalog przesłanych filmów, w tym prywatnych i
+        niepublicznych, ich tytuły, tagi i dostępną historię wyników od
+        założenia kanału. Historia ma ten sam termin usuwania. Token odświeżania
+        jest szyfrowany. Bez publikowania, reklam i śledzących plików cookie.
       </p>
       <p>
         Dostęp masz Ty i wyłącznie zatwierdzeni przez Ciebie agenci lokalni,
@@ -231,7 +281,7 @@
           onclick={() => {
             if (
               confirm(
-                "Odłączyć YouTube, cofnąć zgodę i usunąć raport oraz powiązania lokalne?",
+                "Odłączyć YouTube, cofnąć zgodę i usunąć historię, raport oraz powiązania lokalne?",
               )
             )
               void load("disconnect", {});
@@ -252,6 +302,106 @@
         {/if}
       </div>
       {#if info.connected}
+        <h3>Historia kanału</h3>
+        {#if history}
+          <p role="status">
+            <strong
+              >{history.more || !history.last_scan
+                ? "Pobieranie katalogu"
+                : "Katalog filmów"}</strong
+            >
+            · Filmy: {history.uploads}{history.expected === null
+              ? ""
+              : " z " + history.expected}
+            · Strony: {history.pages}
+            {#if history.channel_start}
+              · Od {history.channel_start}{/if}
+            {#if history.last_scan}
+              · Ostatni pełny odczyt: {date(history.last_scan)}{/if}
+          </p>
+          {#if history.problem}
+            <p class="banner">
+              {history.problem === "quota"
+                ? "Osiągnięto limit API."
+                : "Nie udało się odświeżyć historii."} Kolejna próba: {date(
+                history.next_run,
+              )}.
+            </p>
+          {/if}
+          {#if history.page_failures}
+            <p class="banner">
+              Niepełny katalog. Błąd strony lub niezgodna liczba filmów.
+              Ponowienie od {date(history.page_due)}.
+            </p>
+          {/if}
+          {#each coverage as [key, s]}
+            {#if s.failed}
+              <p class="banner">
+                Błędy ({groups[key]}): {s.failed} · {s.errors
+                  ?.map((code) => problems[code] ?? "błąd API")
+                  .join(", ")}. Następne zadanie od {date(s.due)}.
+              </p>
+            {/if}
+          {/each}
+          <details class="coverage">
+            <summary
+              >Zakres danych · zadania z odpowiedzią: {coverage.reduce(
+                (n, [, s]) => n + s.fetched,
+                0,
+              )} z {coverage.reduce((n, [, s]) => n + s.jobs, 0)}</summary
+            >
+            <div class="scroll">
+              <table>
+                <thead
+                  ><tr
+                    ><th>Raport</th><th>Pobrano</th><th>Wiersze</th><th
+                      >Bez danych</th
+                    ><th>Żądany okres</th><th>Zwrócone daty</th><th>Brak dat</th
+                    ></tr
+                  ></thead
+                >
+                <tbody>
+                  {#each coverage as [key, s]}
+                    <tr
+                      ><td>{groups[key]}</td><td>{s.fetched} / {s.jobs}</td><td
+                        >{s.rows ?? "—"}</td
+                      ><td>{s.empty}</td>
+                      <td
+                        >{s.requested_start
+                          ? s.requested_start + " – " + s.requested_end
+                          : "—"}</td
+                      >
+                      <td
+                        >{s.first_returned
+                          ? s.first_returned + " – " + s.last_returned
+                          : "—"}</td
+                      >
+                      <td
+                        >{["days", "months"].includes(key)
+                          ? (s.missing_dates ?? "—")
+                          : "—"}</td
+                      ></tr
+                    >
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+            <p>
+              Daty wyników dotyczą tylko dni i miesięcy. Ostatni dostępny dzień
+              zależy od metryk. YouTube pomija część danych. Puste odpowiedzi i
+              luki nie oznaczają zera. Agent otrzymuje do 20 wierszy i 12 KiB na
+              stronę.
+            </p>
+          </details>
+        {:else}
+          <p>Oczekiwanie na pierwszy odczyt historii.</p>
+        {/if}
+        <p>
+          Historia uzupełnia się w tle partiami do 50 filmów. Utrzymanie uwagi
+          pobieramy osobno dla każdego filmu. Dostęp agentów obejmuje również
+          historię.
+        </p>
+        <h3>Bieżący raport</h3>
         <div class="line">
           <label>Od <input type="date" bind:value={start} /></label><label
             >Do <input type="date" bind:value={end} /></label
@@ -289,7 +439,7 @@
       >
       <label
         ><input type="checkbox" bind:checked={agents} /> Zezwalam moim zaufanym agentom
-        lokalnym na odczyt raportów YouTube i powiązań przez MCP i HTTP.</label
+        lokalnym na odczyt historii, raportów YouTube i powiązań przez MCP i HTTP.</label
       >
       <div>
         <button
@@ -516,6 +666,10 @@
   }
   details p {
     margin: 10px 0;
+  }
+  .coverage {
+    min-width: 0;
+    max-width: none;
   }
   .scroll {
     overflow: auto;
