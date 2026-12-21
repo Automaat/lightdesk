@@ -60,6 +60,27 @@ async fn database_snapshots_historical_evidence() {
     let tail = read(&base, "agent/instagram-history?offset=2001").await;
     assert_eq!(tail["rows"].as_array().unwrap().len(), 2);
     assert!(tail["next_offset"].is_null());
+    db.batch_execute(
+        "INSERT INTO post_topics(media_id,topic) VALUES('70000000001','Rejs z @kapitan');
+        UPDATE snapshots SET hook='Start @kapitan' WHERE media_id='70000000001'",
+    )
+    .await
+    .unwrap();
+    for dimension in ["topic", "hook"] {
+        let path = format!("agent/instagram-history?dimension={dimension}&format=reel&metric=skip");
+        let data = read(&base, &path).await;
+        assert_eq!(data["coverage"][dimension], 1);
+        assert!(!data.to_string().contains("kapitan"));
+        let rows = &data["rows"];
+        assert_eq!(
+            rows[0]["withheld"],
+            json!(["untrusted_topic", "untrusted_hook", "untrusted_group"])
+        );
+        assert_eq!(rows[1]["withheld"], json!([]));
+        for field in ["untrusted_topic", "untrusted_hook", "untrusted_group"] {
+            assert!(rows[0][field].is_null() && rows[1][field].is_null());
+        }
+    }
 
     let videos = "agent/youtube-history?section=videos&video_ref=local-first";
     let measurements = read(&base, videos).await;
@@ -94,7 +115,7 @@ async fn database_snapshots_historical_evidence() {
         .await
         .unwrap()
         .get::<_, i64>(0),
-        5
+        7
     );
     db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
         .await
