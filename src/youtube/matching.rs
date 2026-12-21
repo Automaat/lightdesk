@@ -156,10 +156,11 @@ impl Board {
                     close,
                     distinctive: shared >= 2
                         && title.iter().map(|s| s.chars().count()).sum::<usize>() >= 12
-                        && short
-                            .untrusted_title
-                            .as_ref()
-                            .is_some_and(|s| s.chars().count() < 36),
+                        && [short, post].iter().all(|p| {
+                            p.untrusted_title
+                                .as_ref()
+                                .is_some_and(|s| s.chars().count() < 36)
+                        }),
                 });
             }
         }

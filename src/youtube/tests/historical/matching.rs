@@ -47,6 +47,31 @@ async fn database_snapshots_historical_matches() {
     assert_eq!(first["confirmed"][0]["source"], "automatic");
     assert_eq!(first["suggested"].as_array().unwrap().len(), 4);
     let automatic = &first["confirmed"][0];
+    db.batch_execute(
+        "UPDATE snapshots SET title='Północne światło Islandii 🌫️🌫️🌫️🌫️🌫️🌫️ Część 2'
+        WHERE media_id='61234567891' AND observed_at>'2021-01-03'",
+    )
+    .await
+    .unwrap();
+    let truncated = status().await;
+    assert_eq!(truncated["confirmed"], json!([]));
+    assert!(
+        truncated["suggested"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pair| pair["video_ref"] == automatic["video_ref"]
+                && pair["reasons"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("weak_title")))
+    );
+    db.batch_execute(
+        "UPDATE snapshots SET title='Północne światło Islandii'
+        WHERE media_id='61234567891' AND observed_at>'2021-01-03'",
+    )
+    .await
+    .unwrap();
     let confirmed = page(&base, "confirmed", "", 20).await;
     assert_eq!(confirmed["rows"][0]["video_ref"], automatic["video_ref"]);
     assert_eq!(
