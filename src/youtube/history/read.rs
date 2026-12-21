@@ -202,7 +202,7 @@ pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
             .filter_map(|r| r.get::<_, Option<Vec<&str>>>("items"))
             .flatten()
             .collect();
-        known_ids(&tx, texts.into_iter()).await?
+        protected_ids(&tx, texts.into_iter()).await?
     } else {
         Vec::new()
     };

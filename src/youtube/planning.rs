@@ -74,7 +74,7 @@ pub(crate) async fn read(app: &App) -> Result<Planning, Error> {
     if let Some(report) = &mut data.reports {
         let mut video_ids: Vec<_> = report.videos.iter().map(|v| v.video.clone()).collect();
         video_ids.extend(
-            history::known_ids(
+            history::protected_ids(
                 &tx,
                 report
                     .videos

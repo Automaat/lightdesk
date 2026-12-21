@@ -11,9 +11,9 @@ pub(super) use fetch::safe_label;
 pub(super) use read::overview;
 pub(crate) use read::{Args, Response, read};
 
-// All-letter video IDs can also look like ordinary words. Check labels against
-// the whole local catalog, including uploads discovered in later batches.
-pub(super) async fn known_ids<'a>(
+// All-letter IDs look like words. Until discovery completes, every candidate
+// needs protection, including uploads not yet present in the local catalog.
+pub(super) async fn protected_ids<'a>(
     tx: &Transaction<'_>,
     texts: impl Iterator<Item = &'a str>,
 ) -> Result<Vec<String>, Error> {
@@ -24,6 +24,17 @@ pub(super) async fn known_ids<'a>(
         .collect();
     if tokens.is_empty() {
         return Ok(vec![]);
+    }
+    let complete = tx
+        .query_one(
+            "SELECT EXISTS(SELECT FROM youtube_history WHERE scanned_at>now()-interval '28 days'
+            AND page_token IS NULL AND gaps=0 AND page_failures=0)",
+            &[],
+        )
+        .await?
+        .get::<_, bool>(0);
+    if !complete {
+        return Ok(tokens.into_iter().map(String::from).collect());
     }
     let tokens: Vec<_> = tokens.into_iter().collect();
     Ok(tx

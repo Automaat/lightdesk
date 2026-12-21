@@ -25,6 +25,69 @@ fn page(range: std::ops::RangeInclusive<usize>, total: i32, next: Option<&str>) 
 }
 
 #[tokio::test]
+async fn database_snapshots_unscanned_id() {
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let (app, db, schema) = crate::archive::tests::db_fixture().await;
+    let title = "Part two: Mkdhqpbwocs";
+    let report = json!({"requested":{"start":"2026-01-01","end":"2026-01-02"},
+        "videos":[{"video":"public00001","creatorContentType":"SHORTS","untrusted_title":title,
+        "views":1,"engagedViews":1,"estimatedMinutesWatched":1,"averageViewDuration":1,
+        "averageViewPercentage":1,"subscribersGained":0,"subscribersLost":0}],
+        "traffic":[],"missing":[],"failed":[]});
+    db.execute("INSERT INTO youtube(channel,credential,agents,report,fetched) VALUES('private','fake',true,$1,now())",
+        &[&report.to_string()]).await.unwrap();
+    let planning = async || {
+        json!(crate::youtube::planning::read(&app).await.unwrap())["youtube"]["data"]["reports"]["videos"][0]["untrusted_title"].clone()
+    };
+    assert!(planning().await.is_null());
+    db.batch_execute(
+        "INSERT INTO youtube_history(channel) VALUES('private');
+        INSERT INTO youtube_uploads(channel,video,scan) VALUES('private','public00001',1)",
+    )
+    .await
+    .unwrap();
+    let item = json!({"untrusted_title":title,"untrusted_tags":["photography","Mkdhqpbwocs"]});
+    db.execute(
+        "INSERT INTO youtube_history_jobs(channel,video,section,items,fetched)
+        VALUES('private','public00001','catalog',ARRAY[$1::text],now())",
+        &[&item.to_string()],
+    )
+    .await
+    .unwrap();
+    let catalog = async || {
+        read(
+            &app,
+            Args {
+                section: Some("catalog".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .rows
+        .remove(0)
+    };
+    let before = catalog().await;
+    assert!(before["untrusted_title"].is_null());
+    assert_eq!(before["untrusted_tags"], json!([]));
+    db.batch_execute(
+        "INSERT INTO youtube_uploads(channel,video,scan) VALUES('private','Mkdhqpbwocs',1);
+        UPDATE youtube_history SET scanned_at=now(),completed_scan=1",
+    )
+    .await
+    .unwrap();
+    let after = catalog().await;
+    assert_eq!(after["untrusted_tags"], json!(["photography"]));
+    assert!(after["untrusted_title"].is_null());
+    assert!(planning().await.is_null());
+    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn database_snapshots_shifted_uploads() {
     if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
         return;
