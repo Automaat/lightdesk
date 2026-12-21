@@ -72,7 +72,7 @@ pub(super) struct Source<'a> {
 pub(super) struct Page {
     pub next_page_token: Option<String>,
     pub page_info: Option<PageInfo>,
-    items: Vec<PlaylistItem>,
+    items: Option<Vec<PlaylistItem>>,
 }
 #[derive(Deserialize)]
 pub(super) struct PageInfo {
@@ -91,7 +91,11 @@ struct VideoId {
 }
 impl Page {
     pub fn videos(&self) -> Vec<&str> {
-        self.items.iter().map(|x| x.details.id.as_str()).collect()
+        self.items
+            .iter()
+            .flatten()
+            .map(|x| x.details.id.as_str())
+            .collect()
     }
 }
 
@@ -99,16 +103,22 @@ fn count(value: &Value) -> Option<u64> {
     value.as_u64().or_else(|| value.as_str()?.parse().ok())
 }
 
-pub(in crate::youtube) fn safe_label(s: &str) -> Option<String> {
+pub(in crate::youtube) fn safe_label(s: &str, ids: &[&str]) -> Option<String> {
     let clean = label(s);
     let lower = clean.to_ascii_lowercase();
-    if ["http", "youtu", "www.", "://", "@", "watch?", "v="]
+    if ["http", "youtu", "www.", "://", "watch?", "v="]
         .iter()
         .any(|part| lower.contains(part))
         || clean
+            .split_whitespace()
+            .any(|word| word.contains('@') && word != "@")
+        || ids.iter().any(|id| clean.contains(id))
+        || clean
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
             .any(|token| {
-                token.len() == 11
+                (token.len() == 11
+                    && (!token.as_bytes()[0].is_ascii_alphabetic()
+                        || !token.bytes().skip(1).all(|c| c.is_ascii_lowercase())))
                     || token.len() >= 20
                     || (token.len() >= 8 && token.bytes().all(|b| b.is_ascii_digit()))
             })
@@ -118,14 +128,14 @@ pub(in crate::youtube) fn safe_label(s: &str) -> Option<String> {
     Some(clean)
 }
 
-fn metadata(v: &Value) -> Value {
+fn metadata(v: &Value, ids: &[&str]) -> Value {
     let snippet = &v["snippet"];
     let stats = &v["statistics"];
     let tags: Vec<_> = snippet["tags"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|s| safe_label(s.as_str()?))
+        .filter_map(|s| safe_label(s.as_str()?, ids))
         .take(20)
         .collect();
     let visibility = v["status"]["privacyStatus"]
@@ -140,7 +150,7 @@ fn metadata(v: &Value) -> Value {
             && s.bytes()
                 .all(|c| c.is_ascii_digit() || b"PDTHMS.".contains(&c))
     });
-    json!({"untrusted_title":snippet["title"].as_str().and_then(safe_label),
+    json!({"untrusted_title":snippet["title"].as_str().and_then(|s|safe_label(s,ids)),
         "untrusted_tags":tags,"visibility":visibility,"published_at":published,"duration":duration,
         "viewCount":count(&stats["viewCount"]),"likeCount":count(&stats["likeCount"]),
         "commentCount":count(&stats["commentCount"]),"dislikeCount":count(&stats["dislikeCount"])})
@@ -177,7 +187,14 @@ impl Source<'_> {
             req = req.query(&[("pageToken", token)])
         }
         let page: Page = read(req, self.token).await?;
-        if page.items.len() > 50 || page.videos().iter().any(|id| !valid_id(id, 11)) {
+        if (page.items.is_none()
+            && !page
+                .page_info
+                .as_ref()
+                .is_some_and(|p| p.total == 0 && page.next_page_token.is_none()))
+            || page.videos().len() > 50
+            || page.videos().iter().any(|id| !valid_id(id, 11))
+        {
             return Err(Failure::Invalid);
         }
         if page
@@ -199,7 +216,7 @@ impl Source<'_> {
         for v in body["items"].as_array().ok_or(Failure::Invalid)? {
             if v["snippet"]["channelId"] == self.channel {
                 let id = v["id"].as_str().ok_or(Failure::Invalid)?;
-                if !ids.contains(&id) || items.insert(id, metadata(v).to_string()).is_some() {
+                if !ids.contains(&id) || items.insert(id, metadata(v, ids).to_string()).is_some() {
                     return Err(Failure::Invalid);
                 }
             }

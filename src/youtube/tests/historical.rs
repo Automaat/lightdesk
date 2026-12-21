@@ -33,7 +33,7 @@ async fn catalog(Query(p): Query<Params>) -> Json<Value> {
     Json(
         json!({"items":p["id"].split(',').filter(|id|*id!="Hidden_0002").map(|id|json!({
         "id":id,"snippet":{"channelId":CHANNEL,"publishedAt":"2021-02-01T04:30:00Z",
-            "title":if id==FILM{"Older film"}else{"Private title"},
+            "title":if id==FILM{"Sunrise photography @ Iceland"}else{"Private title"},
             "tags":["🚤".repeat(36),format!("https://youtu.be/{id}"),CHANNEL.to_string(),id.to_string(),"summer"],
             "description":"private description"},"contentDetails":{"duration":"PT1M35S"},
         "statistics":{"viewCount":"212","likeCount":"0"},"status":{"privacyStatus":if id==FILM{"unlisted"}else{"private"}}
@@ -299,6 +299,7 @@ async fn database_snapshots_youtube_history() {
     assert_eq!(rows.len(), 23);
     let film = rows.iter().find(|r| r["visibility"] == "unlisted").unwrap();
     assert_eq!(film["creatorContentType"], "VIDEO_ON_DEMAND");
+    assert_eq!(film["untrusted_title"], "Sunrise photography @ Iceland");
     assert_eq!(film["duration"], "PT1M35S");
     assert_eq!(film["likeCount"], 0);
     assert!(film["commentCount"].is_null());
@@ -323,7 +324,11 @@ async fn database_snapshots_youtube_history() {
             "{name}"
         );
     }
-    db.batch_execute("UPDATE youtube SET agents=false")
+    db.batch_execute("UPDATE youtube_history SET page_updated=now()-interval '29 days',next_run=now()+interval '1 hour'").await.unwrap();
+    assert_eq!(page(&base, "channel", "", 1).await["rows"][0]["views"], 71);
+    history::tick(&app, &svc).await.unwrap();
+    assert_eq!(page(&base, "channel", "", 1).await["rows"][0]["views"], 71);
+    db.batch_execute("UPDATE youtube_history SET page_due=now()+interval '1 day'; UPDATE youtube SET agents=false")
         .await
         .unwrap();
     assert_eq!(page(&base, "overview", "", 10).await["state"], "private");

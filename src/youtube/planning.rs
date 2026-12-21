@@ -72,6 +72,18 @@ pub(crate) async fn read(app: &App) -> Result<Planning, Error> {
     let mut data = snapshot(&tx, true).await?;
     let mut manual_links = BTreeMap::new();
     if let Some(report) = &mut data.reports {
+        let mut video_ids: Vec<_> = report.videos.iter().map(|v| v.video.clone()).collect();
+        video_ids.extend(
+            history::known_ids(
+                &tx,
+                report
+                    .videos
+                    .iter()
+                    .filter_map(|v| v.untrusted_title.as_deref()),
+            )
+            .await?,
+        );
+        let ids: Vec<_> = video_ids.iter().map(String::as_str).collect();
         let links = links(&tx).await?;
         let focus = report.retention.as_ref().map(|r| &r.video);
         report
@@ -96,7 +108,7 @@ pub(crate) async fn read(app: &App) -> Result<Planning, Error> {
             video.untrusted_title = video
                 .untrusted_title
                 .as_deref()
-                .and_then(history::safe_label);
+                .and_then(|s| history::safe_label(s, &ids));
             if !video.public {
                 video.video = match &video.video_ref {
                     Some(reference) => reference.clone(),

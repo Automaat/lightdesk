@@ -5,9 +5,37 @@ use tokio_postgres::Client;
 
 mod fetch;
 mod read;
+#[cfg(test)]
+mod tests;
 pub(super) use fetch::safe_label;
 pub(super) use read::overview;
 pub(crate) use read::{Args, Response, read};
+
+// All-letter video IDs can also look like ordinary words. Check labels against
+// the whole local catalog, including uploads discovered in later batches.
+pub(super) async fn known_ids<'a>(
+    tx: &Transaction<'_>,
+    texts: impl Iterator<Item = &'a str>,
+) -> Result<Vec<String>, Error> {
+    let tokens: std::collections::BTreeSet<_> = texts
+        .flat_map(|s| s.as_bytes().windows(11))
+        .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+        .filter(|s| reports::valid_id(s, 11))
+        .collect();
+    if tokens.is_empty() {
+        return Ok(vec![]);
+    }
+    let tokens: Vec<_> = tokens.into_iter().collect();
+    Ok(tx
+        .query(
+            "SELECT video FROM youtube_uploads WHERE video=ANY($1)",
+            &[&tokens],
+        )
+        .await?
+        .into_iter()
+        .map(|r| r.get(0))
+        .collect())
+}
 
 pub(super) async fn worker(app: App, service: Service) {
     loop {
@@ -21,7 +49,10 @@ async fn claim(db: &Client) -> Result<Option<Row>, Error> {
         UPDATE youtube_history_jobs SET items=NULL,fetched=NULL,first_returned=NULL,last_returned=NULL,
             first_day=NULL,last_day=NULL,gaps=0,due=least(due,now())
             WHERE fetched<=now()-interval '28 days';
-        DELETE FROM youtube_history WHERE page_updated<=now()-interval '28 days';
+        UPDATE youtube_history SET started=NULL,started_at=NULL WHERE started_at<=now()-interval '28 days';
+        UPDATE youtube_history SET page_token=NULL,expected=NULL,pages=0,scanned_at=NULL,
+            scan=scan+1,page_updated=now(),page_due=now()
+            WHERE page_updated<=now()-interval '28 days';
         INSERT INTO youtube_history(channel) SELECT channel FROM youtube
             WHERE channel IS NOT NULL AND verified>now()-interval '28 days' ON CONFLICT DO NOTHING;").await?;
     Ok(db.query_opt("UPDATE youtube_history h SET next_run=now()+interval '6 minutes'
@@ -96,7 +127,7 @@ async fn batch(db: &mut Client, g: &Google, row: &Row) -> Result<(), Error> {
         return Err(Error::YoutubeChanged);
     }
     let published = channel.snippet.published.ok_or(Error::Youtube)?;
-    let start:NaiveDate=db.query_one("UPDATE youtube_history SET started=($1::timestamptz AT TIME ZONE 'America/Los_Angeles')::date
+    let start:NaiveDate=db.query_one("UPDATE youtube_history SET started_at=now(),started=($1::timestamptz AT TIME ZONE 'America/Los_Angeles')::date
         WHERE binding=$2 RETURNING started",&[&published,&binding]).await?.get(0);
     let source = Source {
         google: g,
@@ -208,21 +239,34 @@ async fn save_page(
         WHERE video=ANY($1) ON CONFLICT DO NOTHING",&[&ids]).await?;
     let done = page.next_page_token.is_none();
     let expected = page.page_info.as_ref().map(|info| info.total);
-    let actual = tx
-        .query_one(
-            "SELECT count(*) FROM youtube_uploads u JOIN youtube_history h USING(channel,scan)",
-            &[],
-        )
-        .await?
-        .get::<_, i64>(0);
-    let gap = done && expected.is_some_and(|n| i64::from(n) != actual);
+    let gap = done
+        && tx
+            .query_one(
+                "SELECT coalesce($1::integer,CASE WHEN page_token IS NOT NULL THEN expected END)
+            <> (SELECT count(*) FROM youtube_uploads u WHERE u.scan=h.scan)
+            OR (page_token IS NOT NULL AND expected IS NOT NULL AND $1 IS NOT NULL AND expected<>$1)
+            FROM youtube_history h WHERE binding=$2",
+                &[&expected, &binding],
+            )
+            .await?
+            .get::<_, Option<bool>>(0)
+            .unwrap_or_default();
     if done && !gap {
-        tx.batch_execute("DELETE FROM youtube_uploads u USING youtube_history h WHERE u.channel=h.channel AND u.scan<>h.scan").await?;
+        // A deletion between pages can skip a live upload even when the totals match.
+        tx.batch_execute(
+            "DELETE FROM youtube_uploads u USING youtube_history h
+            WHERE u.channel=h.channel AND u.scan<h.completed_scan",
+        )
+        .await?;
     }
     tx.execute("UPDATE youtube_history SET pages=CASE WHEN page_token IS NULL THEN 1 ELSE pages+1 END,
-        page_token=$1,expected=$2,page_updated=now(),page_failures=CASE WHEN $4 THEN page_failures+1 ELSE 0 END,
+        page_token=$1,expected=CASE WHEN page_token IS NULL THEN $2::integer ELSE coalesce(expected,$2) END,
+        page_updated=now(),page_failures=0,
+        gaps=CASE WHEN $4 THEN gaps+1 WHEN $3 THEN 0 ELSE gaps END,
+        completed_scan=CASE WHEN $3 AND NOT $4 THEN scan ELSE completed_scan END,
         scanned_at=CASE WHEN $3 AND NOT $4 THEN now() ELSE scanned_at END,
-        page_due=now()+CASE WHEN $4 THEN interval '1 hour' WHEN $3 THEN interval '1 day' ELSE interval '0' END,
+        page_due=now()+CASE WHEN $4 THEN least(interval '1 day',interval '1 hour' * (1<<least(gaps,5)))
+            WHEN $3 THEN interval '1 day' ELSE interval '0' END,
         scan=scan+CASE WHEN $3 THEN 1 ELSE 0 END WHERE binding=$5",
         &[&page.next_page_token,&expected,&done,&gap,&binding]).await?;
     tx.commit().await?;
