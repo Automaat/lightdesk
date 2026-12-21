@@ -225,6 +225,8 @@ pub(super) async fn verified_candidates(
     };
     let now = Utc::now();
     let items = load(tx, &cfg.library, &selected, &allowed, &options, now).await?;
+    // Keep approval evidence stable when an unrelated export changes between syncs.
+    let groups = series_counts(&items);
     // Drop each trip's thumbnails before opening the next snapshot.
     tokio::task::spawn_blocking(move || {
         let mut by_trip = BTreeMap::<i64, Vec<Item>>::new();
@@ -248,7 +250,7 @@ pub(super) async fn verified_candidates(
                 }
             }
         }
-        rank(&mut current, &options, now.month());
+        score_and_sort(&mut current, options.mode, now.month(), &groups);
         Ok(current)
     })
     .await
@@ -536,16 +538,27 @@ fn rank(items: &mut Vec<Item>, options: &Options, month: u32) {
     if options.mode == Mode::Library {
         return;
     }
+    let groups = if options.mode == Mode::Series {
+        series_counts(items)
+    } else {
+        BTreeMap::new()
+    };
+    score_and_sort(items, options.mode, month, &groups);
+}
+
+fn series_counts(items: &[Item]) -> BTreeMap<Group, usize> {
     let mut groups = BTreeMap::new();
-    if options.mode == Mode::Series {
-        for a in items.iter() {
-            for group in a.groups() {
-                *groups.entry(group).or_default() += 1;
-            }
+    for a in items {
+        for group in a.groups() {
+            *groups.entry(group).or_default() += 1;
         }
     }
+    groups
+}
+
+fn score_and_sort(items: &mut [Item], mode: Mode, month: u32, groups: &BTreeMap<Group, usize>) {
     for a in items.iter_mut() {
-        a.score(options.mode, month, &groups);
+        a.score(mode, month, groups);
     }
     // Preserve the deterministic SQL order on ties.
     items.sort_by_key(|a| std::cmp::Reverse((a.ready, a.score)));

@@ -599,6 +599,83 @@ async fn check_copy(http: &reqwest::Client, base: &str) {
 }
 
 #[tokio::test]
+async fn database_snapshots_planner_series_approval() {
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let (_dir, cfg) = setup();
+    let (app, db, schema) = db_fixture().await;
+    let cfg = Arc::new(cfg);
+    sync(&app, cfg.clone(), 1).await.unwrap();
+    db.batch_execute("UPDATE archive_assets SET topic='port' WHERE asset IN (1,2)")
+        .await
+        .unwrap();
+    let _ = change(&app, &cfg, "rights", "", "allowed", "unknown")
+        .await
+        .unwrap();
+    let scope = Extension(Some(cfg.clone()));
+    let week = "2099-01-05".parse().unwrap();
+    let read = || planner::read(State(app.clone()), scope.clone(), Path(week));
+    let update = |v: Value| {
+        planner::update(
+            State(app.clone()),
+            scope.clone(),
+            Path(week),
+            Json(serde_json::from_value(v).unwrap()),
+        )
+    };
+    let draft = update(
+        json!({"version":"","change":{"action":"generate","settings":{
+            "count":1,"language":"pl","goals":["print"],"pillars":["Port"]
+        }}}),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(draft["cards"][0]["slot"]["asset"], "1");
+    assert!(draft["cards"][0]["why"].to_string().contains("razem 2"));
+    let approve = |v: &Value| {
+        update(
+            json!({"version":v["version"],"change":{"action":"approve","fingerprint":v["fingerprint"]}}),
+        )
+    };
+    assert_eq!(approve(&draft).await.unwrap().0["approved"], true);
+    let export =
+        |path, digest: &str| photo(&mut Catalog::open(&cfg.catalog).unwrap(), path, digest);
+    assert_eq!(export("copy.jpeg", &"b".repeat(64)), 2);
+    let unrelated = read().await.unwrap().0;
+    assert_eq!(unrelated["approved"], true);
+    assert!(
+        !unrelated["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["asset"] == "2")
+    );
+    sync(&app, cfg.clone(), 1).await.unwrap();
+    assert_eq!(read().await.unwrap().0["approved"], true);
+    let _ = change(&app, &cfg, "rights", "", "unknown", "allowed")
+        .await
+        .unwrap();
+    let revoked = read().await.unwrap().0;
+    assert_eq!(revoked["approved"], false);
+    assert!(matches!(approve(&revoked).await, Err(Error::PlanChanged)));
+    let _ = change(&app, &cfg, "rights", "", "allowed", "unknown")
+        .await
+        .unwrap();
+    let approved = approve(&read().await.unwrap().0).await.unwrap().0;
+    assert_eq!(approved["approved"], true);
+    assert_eq!(export("secret/final.jpg", &"c".repeat(64)), 1);
+    let selected = read().await.unwrap().0;
+    assert_eq!(selected["invalidated"], true);
+    assert!(selected["cards"][0]["kind"].is_null());
+    assert!(matches!(approve(&approved).await, Err(Error::PlanChanged)));
+    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn database_snapshots_planner() {
     if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
         return;
