@@ -6,6 +6,7 @@
   import Portfolio from "./Portfolio.svelte";
   import Inbox from "./Inbox.svelte";
   import Experiments from "./Experiments.svelte";
+  import Youtube from "./Youtube.svelte";
   import Growth from "./Growth.svelte";
   import Analysis from "./Analysis.svelte";
   import Weekly from "./Weekly.svelte";
@@ -29,6 +30,7 @@
   let planWeek = $state("");
   let inspect = $state<{ trip: string; asset: string }>();
   const headings = {
+    youtube: ["YouTube / Analityka", "Kanał i filmy"],
     overview: ["Instagram / Analityka", "Twoje publikacje"],
     weekly: ["Instagram / Analityka", "Raport tygodniowy"],
     tests: ["Instagram / Analityka", "Eksperymenty"],
@@ -117,7 +119,7 @@
     if (
       action === "erase" &&
       !confirm(
-        "Usunąć całą lokalną historię, dane portfolio, współprac i sprzedaży, skrzynkę, kalendarz i szkice, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenie z Instagramem? Tej operacji nie można cofnąć.",
+        "Usunąć całą lokalną historię, dane portfolio, współprac i sprzedaży, skrzynkę, kalendarz i szkice, plany, eksperymenty, teksty, podglądy, miniatury, powiązania, pomiary i połączenia z Instagramem i YouTube? Tej operacji nie można cofnąć.",
       )
     )
       return;
@@ -144,8 +146,13 @@
         view = "overview";
         void checkInbox();
       }
-      account = await response.json();
+      const updated = await response.json();
+      account = updated;
       await request("report");
+      if (updated.youtube_revoked === false) {
+        error =
+          "Dane lokalne usunięto. Cofnij dostęp także w ustawieniach konta Google.";
+      }
       if (!error)
         message =
           action === "erase"
@@ -295,7 +302,7 @@
         {view === "portfolio" ? sections[portfolio] : headings[view][1]}
       </h1>
     </div>
-    {#if view !== "content" && view !== "plan" && view !== "inbox" && view !== "portfolio"}<div
+    {#if view !== "youtube" && view !== "content" && view !== "plan" && view !== "inbox" && view !== "portfolio"}<div
         class="buttons"
       >
         {#if account?.connected}<button
@@ -321,7 +328,7 @@
     </p>{/if}
   {#if message}<p role="status">{message}</p>{/if}
   {#if report}
-    {#if account}
+    {#if account && view !== "youtube"}
       <details class="connection" bind:open={expanded}>
         <summary
           >Instagram · {account.connected
@@ -411,7 +418,7 @@
         </div>
       </details>
     {/if}
-    {#if report.sample && !["archive", "content", "plan", "inbox", "portfolio"].includes(view)}
+    {#if report.sample && !["youtube", "archive", "content", "plan", "inbox", "portfolio"].includes(view)}
       <div class="banner">
         <span
           ><strong>Tryb demonstracyjny.</strong> To przykładowe publikacje. Zaimportuj
@@ -423,6 +430,10 @@
       <button
         aria-pressed={view === "overview"}
         onclick={() => (view = "overview")}>Przegląd</button
+      >
+      <button
+        aria-pressed={view === "youtube"}
+        onclick={() => (view = "youtube")}>YouTube</button
       >
       <button
         aria-pressed={view === "content"}
@@ -457,7 +468,9 @@
         }}>Portfolio</button
       >
     </nav>
-    {#if view === "portfolio"}
+    {#if view === "youtube"}
+      <Youtube posts={report.sample ? [] : report.posts} />
+    {:else if view === "portfolio"}
       <nav class="portfolio-sections" aria-label="Sekcje portfolio">
         {#each Object.keys(sections) as key}
           {@const section = key as keyof typeof sections}

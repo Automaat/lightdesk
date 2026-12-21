@@ -370,14 +370,16 @@ async fn schedule(State(app): State<App>, body: String) -> Result<Json<Value>, E
     status(State(app)).await
 }
 
-async fn clear(app: &App, erase: bool) -> Result<(), Error> {
+async fn clear(app: &App, erase: bool, youtube: &crate::youtube::Service) -> Result<bool, Error> {
     let _guard = app.guard()?;
     if let Some(oauth) = &app.oauth {
         oauth.cancel().await
     }
     let mut db = app.connect().await?;
     let tx = db.transaction().await?;
+    let mut revoked = true;
     if erase {
+        revoked = crate::youtube::forget(&tx, youtube).await?;
         tx.query_one("SELECT one FROM instagram FOR UPDATE", &[])
             .await?;
         tx.batch_execute("DELETE FROM weekly_plans;DELETE FROM archive_sync;DELETE FROM snapshots;DELETE FROM profile;DELETE FROM daily_reach;
@@ -400,20 +402,26 @@ async fn clear(app: &App, erase: bool) -> Result<(), Error> {
         .await?;
     }
     tx.commit().await?;
-    Ok(())
+    Ok(revoked)
 }
 
 async fn disconnect(State(app): State<App>) -> Result<Json<Value>, Error> {
-    clear(&app, false).await?;
+    clear(&app, false, &Default::default()).await?;
     status(State(app)).await
 }
 
-async fn erase(State(app): State<App>, body: String) -> Result<Json<Value>, Error> {
+async fn erase(
+    State(app): State<App>,
+    youtube: Option<axum::Extension<crate::youtube::Service>>,
+    body: String,
+) -> Result<Json<Value>, Error> {
     if body != "ERASE" {
         return Err(Error::Confirm);
     }
-    clear(&app, true).await?;
-    status(State(app)).await
+    let revoked = clear(&app, true, &youtube.map(|v| v.0).unwrap_or_default()).await?;
+    let Json(mut data) = status(State(app)).await?;
+    data["youtube_revoked"] = json!(revoked);
+    Ok(Json(data))
 }
 
 async fn export(State(app): State<App>) -> Result<impl axum::response::IntoResponse, Error> {

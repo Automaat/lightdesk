@@ -166,7 +166,7 @@ async fn database_snapshots_oauth_and_scheduler() {
             .get::<_, Option<String>>("inbox_binding"),
         inbox.oauth.as_ref().unwrap().inbox_binding()
     );
-    clear(&inbox, true).await.unwrap();
+    clear(&inbox, true, &Default::default()).await.unwrap();
     let ctx = || State(app.clone());
     assert!(matches!(login(&app, "partial").await, Err(Error::Access)));
     assert!(!app.ready().await.unwrap());
@@ -237,8 +237,8 @@ async fn database_snapshots_oauth_and_scheduler() {
     let _ = disconnect(ctx()).await.unwrap();
     assert!(!app.ready().await.unwrap());
     assert_eq!(history(&app).await, before);
-    assert!(erase(ctx(), "".into()).await.is_err());
-    let _ = erase(ctx(), "ERASE".into()).await.unwrap();
+    assert!(erase(ctx(), None, "".into()).await.is_err());
+    let _ = erase(ctx(), None, "ERASE".into()).await.unwrap();
     assert_eq!(
         history(&app).await,
         json!({"posts":[],"followers":[],"daily_reach":[],"experiments":[],"agent_reads":[],"topics":[]})

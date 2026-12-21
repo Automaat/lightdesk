@@ -57,7 +57,7 @@ pub fn private_file(path: &Path) -> Result<String> {
     Ok(fs::read_to_string(path)?)
 }
 
-fn random<const N: usize>() -> Result<[u8; N], Error> {
+pub(crate) fn random<const N: usize>() -> Result<[u8; N], Error> {
     let mut bytes = [0u8; N];
     SystemRandom::new()
         .fill(&mut bytes)
@@ -265,32 +265,34 @@ impl OAuth {
     }
 
     pub fn seal(&self, source: &Meta) -> Result<Vec<u8>, Error> {
-        let nonce = random::<12>()?;
-        let mut data = source.token.as_bytes().to_vec();
-        self.key
-            .seal_in_place_append_tag(
-                Nonce::assume_unique_for_key(nonce),
-                Aad::from(source.account.as_bytes()),
-                &mut data,
-            )
-            .map_err(|_| Error::Storage)?;
-        Ok([nonce.as_slice(), &data].concat())
+        seal(&self.key, &source.account, &source.token)
     }
 
-    pub fn open(&self, account: String, mut blob: Vec<u8>) -> Result<Meta, Error> {
-        let (nonce, data) = blob.split_at_mut_checked(12).ok_or(Error::Storage)?;
-        let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| Error::Storage)?;
-        let token = self
-            .key
-            .open_in_place(nonce, Aad::from(account.as_bytes()), data)
-            .map_err(|_| Error::Storage)?;
-        Ok(Meta::new(
-            account,
-            String::from_utf8(token.to_vec()).map_err(|_| Error::Storage)?,
-            &self.graph,
-            self.client.clone(),
-        ))
+    pub fn open(&self, account: String, blob: Vec<u8>) -> Result<Meta, Error> {
+        let token = open(&self.key, &account, blob)?;
+        Ok(Meta::new(account, token, &self.graph, self.client.clone()))
     }
+}
+
+pub(crate) fn seal(key: &LessSafeKey, account: &str, token: &str) -> Result<Vec<u8>, Error> {
+    let nonce = random::<12>()?;
+    let mut data = token.as_bytes().to_vec();
+    key.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce),
+        Aad::from(account.as_bytes()),
+        &mut data,
+    )
+    .map_err(|_| Error::Storage)?;
+    Ok([nonce.as_slice(), &data].concat())
+}
+
+pub(crate) fn open(key: &LessSafeKey, account: &str, mut blob: Vec<u8>) -> Result<String, Error> {
+    let (nonce, data) = blob.split_at_mut_checked(12).ok_or(Error::Storage)?;
+    let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| Error::Storage)?;
+    let token = key
+        .open_in_place(nonce, Aad::from(account.as_bytes()), data)
+        .map_err(|_| Error::Storage)?;
+    String::from_utf8(token.to_vec()).map_err(|_| Error::Storage)
 }
 
 #[cfg(test)]
