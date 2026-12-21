@@ -328,6 +328,28 @@ pub(super) async fn board(tx: &Transaction<'_>) -> Result<Option<Board>, Error> 
     Ok(Some(result))
 }
 
+pub(crate) async fn confirmed_videos(
+    tx: &Transaction<'_>,
+    agent: bool,
+) -> Result<HashMap<String, String>, Error> {
+    if agent && tx.query_opt("SELECT FROM youtube WHERE agents AND channel IS NOT NULL AND verified>now()-interval '28 days'", &[]).await?.is_none() {
+        return Ok(HashMap::new());
+    }
+    let Some(board) = board(tx).await? else {
+        return Ok(HashMap::new());
+    };
+    let mut videos: HashMap<_, _> = board
+        .confirmed
+        .into_iter()
+        .map(|p| (p.post_ref, p.video_ref))
+        .collect();
+    Ok(board
+        .posts
+        .into_iter()
+        .filter_map(|post| Some((post.id, videos.remove(&post.reference)?)))
+        .collect())
+}
+
 pub(super) async fn renew(tx: &Transaction<'_>, videos: &[&str]) -> Result<(), Error> {
     for table in ["youtube_links", "youtube_rejections"] {
         tx.execute(&format!("UPDATE {table} SET verified=now() WHERE video=ANY($1) AND verified>now()-interval '28 days'"), &[&videos]).await?;

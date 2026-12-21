@@ -1,6 +1,7 @@
 mod auth;
 pub(crate) mod history;
 mod matching;
+pub(crate) use matching::confirmed_videos;
 pub(crate) mod planning;
 mod reports;
 #[cfg(test)]
@@ -35,6 +36,7 @@ impl Service {
     pub fn routes(&self) -> Router<App> {
         Router::new()
             .route("/api/youtube", get(status))
+            .route("/api/youtube/history", get(history::panel))
             .route("/api/youtube/start", post(auth::start))
             .route("/api/youtube/sync", post(manual))
             .route("/api/youtube/disconnect", post(disconnect))

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import VideoEvidence from "./VideoEvidence.svelte";
   type Post = {
     media_id: string;
     published_at: string;
@@ -10,8 +11,12 @@
     shares: number | null;
     follows: number | null;
   };
-  type Row = {
-    media_id: string;
+  type Row = Post & {
+    hook: string | null;
+    duration_s: number | null;
+    skip_pct: number | null;
+    avg_watch_ms: number | null;
+    confirmed_video_ref: string | null;
     topic: string | null;
     local: string | null;
     group: string | null;
@@ -30,6 +35,15 @@
     year: number | null;
     years: number[];
     summary: Stats;
+    coverage: {
+      first_publication: string;
+      last_publication: string;
+      topic: number;
+      hook: number;
+      duration_s: number;
+      skip_pct: number;
+      avg_watch_ms: number;
+    };
     groups: [string | null, Stats][];
     rows: Row[];
     unknown_promotion: number;
@@ -66,6 +80,12 @@
       timeZone: "UTC",
       dateStyle: "medium",
     });
+  const instant = (s: string) =>
+    new Date(s).toLocaleString("pl-PL", {
+      timeZone: "UTC",
+      dateStyle: "medium",
+      timeStyle: "short",
+    }) + " UTC";
   let year = $state(""),
     format = $state(""),
     dimension = $state("format"),
@@ -92,7 +112,7 @@
   });
   const label = (key: string | null) =>
     key === null ? "Bez danych" : dimension === "format" ? formats[key] : key;
-  let index = $derived(new Map(posts.map((p) => [p.media_id, p])));
+  let selected = $state<string>();
   let groups = $derived(
     [...(data?.groups ?? [])].sort((a, b) =>
       dimension === "month"
@@ -111,6 +131,7 @@
   $effect(() => {
     void query;
     active = undefined;
+    selected = undefined;
     editing = undefined;
   });
   $effect(() => {
@@ -194,6 +215,8 @@
       >Porównaj<select bind:value={dimension}>
         <option value="format">Formaty</option><option value="topic"
           >Tematy</option
+        ><option value="hook">Otwarcia</option><option value="duration"
+          >Długości filmów</option
         ><option value="month">Miesiące</option><option value="caption"
           >Długości opisów</option
         >
@@ -215,6 +238,15 @@
         Brak publikacji dla tego roku i formatu. Zmień zakres powyżej.
       </p>
     {:else}
+      {@const c = data.coverage}
+      <p class="foot">
+        Instagram · publikacje od {date(c.first_publication)} do {date(
+          c.last_publication,
+        )} (UTC). Dane dla {data.rows.length} publikacji · temat {c.topic},
+        otwarcie {c.hook}, długość {c.duration_s}, średni czas oglądania {c.avg_watch_ms},
+        pominięcia {c.skip_pct}. Zero to wynik, kreska oznacza brak danych.
+        Wnioski z samego tytułu to hipotezy. Porównania nie dowodzą przyczyny.
+      </p>
       <div class="cards">
         <section>
           <small
@@ -323,53 +355,88 @@
             >
             <tbody>
               {#each rows as row (row.media_id)}
-                {@const p = index.get(row.media_id)}
-                {#if p}<tr
-                    ><td
-                      >{p.title}
-                      <span
-                        >{formats[p.format]} · {date(p.published_at)} · Pomiar {date(
-                          p.observed_at,
-                        )}</span
+                {@const p = row}
+                <tr
+                  ><td
+                    >{p.title}
+                    {#if !row.topic && !p.hook}<span
+                        >Temat i otwarcie nieznane · tytuł to tylko wskazówka do
+                        hipotezy.</span
+                      >{/if}
+                    <span
+                      >{formats[p.format]} · {instant(p.published_at)} · Pomiar {instant(
+                        p.observed_at,
+                      )}</span
+                    >
+                    <span
+                      >Otwarcie · {p.hook ?? "—"} · Długość · {p.duration_s ===
+                      null
+                        ? "—"
+                        : p.duration_s + " s"}</span
+                    >
+                    <span
+                      >Śr. czas oglądania · {p.avg_watch_ms === null
+                        ? "—"
+                        : fmt(p.avg_watch_ms / 1000) + " s"} · Pominięcia w 3 s ·
+                      {p.skip_pct === null ? "—" : fmt(p.skip_pct) + "%"}</span
+                    >
+                    {#if p.confirmed_video_ref}<button
+                        class="link"
+                        aria-expanded={selected === p.media_id}
+                        onclick={() =>
+                          (selected =
+                            selected === p.media_id ? undefined : p.media_id)}
+                        >YouTube · potwierdzony Short</button
+                      >{/if}
+                    {#if sample}<span>{row.topic ?? "Bez tematu"}</span>
+                    {:else if editing?.media_id === row.media_id}
+                      <form
+                        onsubmit={(e) => {
+                          e.preventDefault();
+                          if (editing) void save(editing);
+                        }}
                       >
-                      {#if sample}<span>{row.topic ?? "Bez tematu"}</span>
-                      {:else if editing?.media_id === row.media_id}
-                        <form
-                          onsubmit={(e) => {
-                            e.preventDefault();
-                            if (editing) void save(editing);
-                          }}
-                        >
-                          <input
-                            aria-label="Temat publikacji"
-                            maxlength="80"
-                            bind:value={topic}
-                            placeholder="Puste przywraca temat z importu"
-                          />
-                          <button disabled={saving} type="submit">Zapisz</button
-                          ><button
-                            type="button"
-                            disabled={saving}
-                            onclick={() => (editing = undefined)}>Anuluj</button
-                          >
-                          {#if saveError}<span role="alert">{saveError}</span
-                            >{/if}
-                        </form>
-                      {:else}<button
-                          class="link"
+                        <input
+                          aria-label="Temat publikacji"
+                          maxlength="80"
+                          bind:value={topic}
+                          placeholder="Puste przywraca temat z importu"
+                        />
+                        <button disabled={saving} type="submit">Zapisz</button
+                        ><button
+                          type="button"
                           disabled={saving}
-                          onclick={() => {
-                            editing = row;
-                            topic = row.topic ?? "";
-                            saveError = "";
-                          }}>{row.topic ?? "Dodaj temat"} ✎</button
-                        >{/if}
-                    </td><td><strong>{fmt(row.value)}</strong></td><td
-                      >{fmt(p.reach)}</td
-                    ><td>{fmt(p.saves)}</td><td>{fmt(p.shares)}</td><td
-                      >{fmt(p.follows)}</td
+                          onclick={() => (editing = undefined)}>Anuluj</button
+                        >
+                        {#if saveError}<span role="alert">{saveError}</span
+                          >{/if}
+                      </form>
+                    {:else}<button
+                        class="link"
+                        disabled={saving}
+                        onclick={() => {
+                          editing = row;
+                          topic = row.topic ?? "";
+                          saveError = "";
+                        }}>{row.topic ?? "Dodaj temat"} ✎</button
+                      >{/if}
+                  </td><td><strong>{fmt(row.value)}</strong></td><td
+                    >{fmt(p.reach)}</td
+                  ><td>{fmt(p.saves)}</td><td>{fmt(p.shares)}</td><td
+                    >{fmt(p.follows)}</td
+                  ></tr
+                >
+                {#if selected === p.media_id && p.confirmed_video_ref}
+                  <tr
+                    ><td colspan="6"
+                      ><section aria-label="Powiązany Short">
+                        {#key p.confirmed_video_ref}<VideoEvidence
+                            reference={p.confirmed_video_ref}
+                          />{/key}
+                      </section></td
                     ></tr
-                  >{/if}
+                  >
+                {/if}
               {/each}
             </tbody>
           </table>
