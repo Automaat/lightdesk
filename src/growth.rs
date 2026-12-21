@@ -5,6 +5,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+mod radar_tests;
+
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Focus {
+    Photography,
+    Travel,
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Trend {
@@ -12,7 +22,29 @@ pub struct Trend {
     untrusted_test: String,
     source: String,
     published: String,
-    metric: String,
+    pub(crate) metric: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) focus: Option<Focus>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(crate) struct Item {
+    #[serde(flatten)]
+    pub trend: Trend,
+    pub age_days: i64,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(crate) struct Radar {
+    pub trends: Vec<Item>,
+    #[serde(flatten)]
+    pub update: Update,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(crate) struct Update {
+    researched: Option<String>,
+    radar_status: &'static str,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -48,8 +80,8 @@ pub struct Brief {
     instagram: Option<Growth>,
     followers: Option<i64>,
     change_7d: Option<i64>,
-    pub trends: Vec<Trend>,
-    researched: Option<String>,
+    #[serde(flatten)]
+    pub(crate) radar: Radar,
     traffic: Option<Traffic>,
     campaigns_28d: Vec<crate::traffic::Campaign>,
     refreshed: Option<String>,
@@ -172,6 +204,7 @@ fn validate(rows: &[Trend], today: NaiveDate) -> Result<(), Error> {
         return Err(Error::Invalid);
     }
     let mut titles = BTreeSet::new();
+    let mut sources = BTreeSet::new();
     for row in rows {
         let url = reqwest::Url::parse(&row.source).map_err(|_| Error::Invalid)?;
         let date = row
@@ -182,8 +215,17 @@ fn validate(rows: &[Trend], today: NaiveDate) -> Result<(), Error> {
             row.metric.as_str(),
             "skip" | "saves" | "shares" | "reach" | "clicks"
         ) || !(0..=90).contains(&(today - date).num_days())
-            || !titles.insert(row.untrusted_title.to_lowercase())
+            || date.to_string() != row.published
+            || !titles.insert(
+                row.untrusted_title
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase(),
+            )
+            || !sources.insert(url.as_str().trim_end_matches('/').to_owned())
             || url.scheme() != "https"
+            || !row.source.starts_with("https://")
             || !url.username().is_empty()
             || url.password().is_some()
             || url.domain().is_none_or(|d| !d.contains('.'))
@@ -191,17 +233,102 @@ fn validate(rows: &[Trend], today: NaiveDate) -> Result<(), Error> {
             || url.query().is_some()
             || url.fragment().is_some()
             || row.source.len() > 320
+            || row.source.contains(['\\', '@'])
             || row.source.contains(char::is_whitespace)
+            || [&row.untrusted_title, &row.untrusted_test, &row.source]
+                .iter()
+                .any(|s| {
+                    s.contains(|c: char| {
+                        c.is_control()
+                            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                    })
+                })
             || [(&row.untrusted_title, 90), (&row.untrusted_test, 220)]
                 .iter()
-                .any(|(s, n)| {
-                    s.trim().is_empty() || s.chars().count() > *n || s.contains(char::is_control)
-                })
+                .any(|(s, n)| s.trim().is_empty() || s.chars().count() > *n)
         {
             return Err(Error::Invalid);
         }
     }
     Ok(())
+}
+
+fn title_focus(title: &str) -> Option<Focus> {
+    title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .find_map(|word| {
+            if ["fotograf", "photograph", "zdjęci", "obiektyw"]
+                .iter()
+                .any(|s| word.starts_with(s))
+                || matches!(word, "photo" | "photos" | "portrait" | "exif")
+            {
+                Some(Focus::Photography)
+            } else if ["podróż", "wypraw", "wyciecz"]
+                .iter()
+                .any(|s| word.starts_with(s))
+                || matches!(
+                    word,
+                    "travel" | "travelling" | "traveling" | "trip" | "trips"
+                )
+            {
+                Some(Focus::Travel)
+            } else {
+                None
+            }
+        })
+}
+
+fn radar(data: Option<&str>, researched: Option<NaiveDate>, today: NaiveDate) -> Radar {
+    let mut result = Radar {
+        trends: Vec::new(),
+        update: Update {
+            researched: researched.map(|d| d.to_string()),
+            radar_status: "empty",
+        },
+    };
+    let (Some(data), Some(date)) = (data, researched) else {
+        return result;
+    };
+    if (today - date).num_days() >= 14 {
+        result.update.radar_status = "stale";
+        return result;
+    }
+    result.update.radar_status = "invalid";
+    let Ok(rows) = serde_json::from_str::<Vec<Trend>>(data) else {
+        return result;
+    };
+    if date > today || data.len() > 7800 || validate(&rows, date).is_err() {
+        return result;
+    }
+    let total = rows.len();
+    for mut trend in rows {
+        let Ok(published) = trend.published.parse::<NaiveDate>() else {
+            continue;
+        };
+        let age_days = (today - published).num_days();
+        if age_days <= 90 {
+            trend.focus = trend.focus.or_else(|| title_focus(&trend.untrusted_title));
+            result.trends.push(Item { trend, age_days });
+        }
+    }
+    result.update.radar_status = match result.trends.len() {
+        0 => "stale",
+        n if n == total => "fresh",
+        _ => "partial",
+    };
+    result
+}
+
+pub(crate) async fn research(tx: &tokio_postgres::Transaction<'_>) -> Result<Radar, Error> {
+    let row = tx
+        .query_opt("SELECT trends, researched FROM growth_feed", &[])
+        .await?;
+    Ok(radar(
+        row.as_ref().and_then(|r| r.get(0)),
+        row.as_ref().and_then(|r| r.get(1)),
+        Utc::now().date_naive(),
+    ))
 }
 
 pub async fn update(
@@ -255,22 +382,12 @@ pub async fn brief(app: &App) -> Result<Brief, Error> {
     } else {
         None
     };
-    let researched = row.get::<_, Option<NaiveDate>>(1);
-    let trends = if researched.is_some_and(|d| (0..14).contains(&(today - d).num_days())) {
-        row.get::<_, Option<String>>(0)
-            .map(|s| serde_json::from_str(&s))
-            .transpose()
-            .map_err(|_| Error::Storage)?
-            .unwrap_or_default()
-    } else {
-        vec![]
-    };
+    let radar = radar(row.get(0), row.get(1), today);
     Ok(Brief {
         instagram,
         followers,
         change_7d,
-        trends,
-        researched: researched.map(|d| d.to_string()),
+        radar,
         campaigns_28d,
         traffic: row
             .get::<_, Option<String>>(2)
@@ -295,6 +412,7 @@ mod tests {
 
     fn topic() -> Trend {
         Trend {
+            focus: None,
             untrusted_title: "Test".into(),
             untrusted_test: "Compare openings".into(),
             metric: "skip".into(),
@@ -352,11 +470,11 @@ mod tests {
         db.batch_execute("INSERT INTO account_history(observed_at,followers) VALUES(now(),92),(now()-interval '7 days',94)").await.unwrap();
         let result = brief(&app).await.unwrap();
         assert_eq!(result.change_7d, Some(-2));
-        assert_eq!(result.trends.len(), 1);
+        assert_eq!(result.radar.trends.len(), 1);
         db.batch_execute("UPDATE growth_feed SET researched=researched-14")
             .await
             .unwrap();
-        assert!(brief(&app).await.unwrap().trends.is_empty());
+        assert!(brief(&app).await.unwrap().radar.trends.is_empty());
         db.batch_execute("DELETE FROM instagram").await.unwrap();
         assert_eq!(
             db.query_one("SELECT count(*) FROM growth_feed", &[])

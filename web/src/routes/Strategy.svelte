@@ -1,14 +1,17 @@
 <script lang="ts">
   import { request } from "./request";
+  import TrendSource from "./TrendSource.svelte";
+  import { status, type Trend, type Update } from "./radar";
   import { factors, metrics, formats, type Design } from "./experiments";
 
   type Idea = {
+    untrusted_trend?: Trend;
     observation: string;
     limitation: string;
     design: Design;
     repeat_test: string | null;
   };
-  type Report = {
+  type Report = Update & {
     state: "insufficient" | "observations";
     protocol: string;
     reference: {
@@ -49,6 +52,14 @@
   {#await report}
     <p role="status">Sprawdzam lokalne wyniki…</p>
   {:then data}
+    <p class="foot">Radar trendów · {status(data)}</p>
+    {#if data.radar_status === "fresh" || data.radar_status === "partial"}
+      <p>
+        {data.ideas.some((idea) => idea.untrusted_trend)
+          ? "Z rynku wybieramy najnowsze źródło dla każdego tematu. Sprawdź treść przed użyciem."
+          : "Brak źródeł dopasowanych do fotografii lub podróży."}
+      </p>
+    {/if}
     {#if data.state === "insufficient"}
       <p>
         Za mało danych do wyciągnięcia wniosków. {data.reference
@@ -71,9 +82,20 @@
     {#each data.ideas as idea}
       {@const d = idea.design}
       <article>
+        {#if idea.untrusted_trend}
+          <h3>
+            Radar · {idea.untrusted_trend.focus === "travel"
+              ? "Podróże"
+              : "Fotografia"}
+          </h3>
+          <TrendSource trend={idea.untrusted_trend} />
+        {/if}
         <small>{formats[d.format]} · {factors[d.factor]}</small>
         <h3>Hipoteza · {d.hypothesis}</h3>
-        <p><strong>Obserwacja</strong> · {idea.observation}</p>
+        <p>
+          <strong>{idea.untrusted_trend ? "Dopasowanie" : "Obserwacja"}</strong>
+          · {idea.observation}
+        </p>
         <p class="foot">{idea.limitation}</p>
         <p>
           <strong>A</strong> · {d.variants[0]} <strong>B</strong> · {d
