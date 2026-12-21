@@ -227,12 +227,63 @@ async fn trend(db: &tokio_postgres::Transaction<'_>, week: NaiveDate) -> Result<
     })
 }
 
+fn latest_week() -> NaiveDate {
+    // Allow every Sunday post the full observation window before closing the week.
+    monday((Utc::now() - Duration::hours(180)).date_naive()) - Days::new(7)
+}
+
+async fn observations(
+    tx: &tokio_postgres::Transaction<'_>,
+    week: NaiveDate,
+) -> Result<Vec<Post>, Error> {
+    let query = "SELECT * FROM snapshots CROSS JOIN profile
+        WHERE published_at >= $1 AND published_at < $2";
+    Ok(tx
+        .query(
+            query,
+            &[
+                &midnight(week - Days::new(28)),
+                &midnight(week + Days::new(7)),
+            ],
+        )
+        .await?
+        .into_iter()
+        .map(post_row)
+        .collect())
+}
+
+pub(crate) async fn saves_signal(
+    tx: &tokio_postgres::Transaction<'_>,
+) -> Result<Option<(String, bool, String)>, Error> {
+    let week = latest_week();
+    let audit = analyze(
+        observations(tx, week).await?,
+        week,
+        week,
+        false,
+        Default::default(),
+    );
+    Ok(audit.groups.into_iter()
+        .filter(|g| g.distribution == "organic" && g.dimension == "format")
+        .find_map(|g| {
+            let (now, before) = (g.current.saves, g.baseline.saves);
+            let (a, b) = (now.median?, before.median?);
+            if now.sparse || before.sparse || a == b {
+                return None;
+            }
+            let note = format!(
+                "Audyt · tydzień od {week} UTC · mediana zapisów na 1000 odbiorców po 7 dniach: {a:.2} (n={}) wobec {b:.2} (n={}) w poprzednich 28 dniach. Tylko publikacje organiczne.",
+                now.n, before.n
+            );
+            Some((g.label?, a > b, note))
+        }))
+}
+
 pub async fn weekly(
     State(app): State<App>,
     Query(opts): Query<Options>,
 ) -> Result<Json<Weekly>, Error> {
-    // Allow every Sunday post the full observation window before closing the week.
-    let latest = monday((Utc::now() - Duration::hours(180)).date_naive()) - Days::new(7);
+    let latest = latest_week();
     let demo_week = NaiveDate::from_ymd_opt(2025, 11, 24).unwrap();
     let week = opts
         .week
@@ -274,20 +325,7 @@ pub async fn weekly(
         .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
         .start()
         .await?;
-    let query = "SELECT * FROM snapshots CROSS JOIN profile
-        WHERE published_at >= $1 AND published_at < $2";
-    let rows = tx
-        .query(
-            query,
-            &[
-                &midnight(week - Days::new(28)),
-                &midnight(week + Days::new(7)),
-            ],
-        )
-        .await?
-        .into_iter()
-        .map(post_row)
-        .collect();
+    let rows = observations(&tx, week).await?;
     let account = [
         trend(&tx, week).await?,
         trend(&tx, week - Days::new(7)).await?,

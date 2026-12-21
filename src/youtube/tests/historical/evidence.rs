@@ -39,11 +39,38 @@ async fn database_snapshots_historical_evidence() {
         SELECT channel,video,section,items,now(),'2018-01-01','2026-01-01'
         FROM youtube_uploads CROSS JOIN (VALUES
           ('classification',ARRAY['SHORTS']),
-          ('catalog',ARRAY['{"untrusted_title":"Na skraju fiordu","published_at":"2018-03-04T00:00:00Z","duration":"PT17S"}']),
+          ('catalog',ARRAY['{"untrusted_title":"Na skraju fiordu","published_at":"2018-03-04T00:00:00Z","duration":"PT17S","viewCount":0}']),
           ('videos',ARRAY['{"views":0,"likes":null,"averageViewPercentage":125}']),
           ('retention',ARRAY['{"elapsedVideoTimeRatio":0.1,"audienceWatchRatio":1.25}','{"elapsedVideoTimeRatio":0.2,"audienceWatchRatio":0}'])
         ) jobs(section,items) WHERE video='Hidden_0001' OR section='retention'"#).await.unwrap();
     let ig = "agent/instagram-history?dimension=duration&metric=skip&format=reel";
+    let strategy = "agent/editorial-strategy";
+    let initial = read(&base, strategy).await;
+    for _ in 0..2 {
+        assert_eq!(read(&base, "experiments/strategy").await, initial);
+    }
+    assert_eq!(
+        db.query_one("SELECT count(*) FROM agent_reads", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        1
+    );
+    assert_eq!(initial["youtube"]["views"], 0);
+    assert_eq!(initial["youtube"]["video_ref"], "local-first");
+    assert!(!initial.to_string().contains("Hidden_"));
+    let error = Client::new()
+        .get(format!("{base}/api/{strategy}?publish=true"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(error.status(), 400);
+    let error = Client::new()
+        .post(format!("{base}/api/{strategy}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(error.status(), 405);
     let posts = read(&base, ig).await;
     assert_eq!(posts["summary"]["count"], 2);
     assert_eq!(posts["coverage"]["duration_s"], 1);
@@ -102,10 +129,25 @@ async fn database_snapshots_historical_evidence() {
         .unwrap();
     assert!(read(&base, ig).await["rows"][0]["confirmed_video_ref"].is_null());
     assert_eq!(read(&base, videos).await["state"], "private");
+    let private = read(&base, strategy).await;
+    assert_eq!(read(&base, "experiments/strategy").await, private);
+    assert!(private["youtube"].is_null());
+    assert_eq!(private["ideas"], initial["ideas"]);
     let operator = "youtube/history?section=videos&video_ref=local-first";
     assert_eq!(read(&base, operator).await, measurements);
     db.batch_execute("UPDATE youtube SET agents=true; UPDATE youtube_history_jobs SET fetched=now()-interval '29 days'").await.unwrap();
     assert_eq!(read(&base, operator).await["rows"], json!([]));
+    assert!(read(&base, strategy).await["youtube"].is_null());
+    assert_eq!(
+        db.query_one(
+            "SELECT count(*) FROM agent_reads WHERE tool='editorial_strategy' AND result_count=1",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        3
+    );
     assert!(read(&base, ig).await["rows"][0]["confirmed_video_ref"].is_null());
     assert_eq!(
         db.query_one(

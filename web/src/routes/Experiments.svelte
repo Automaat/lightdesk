@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import References from "./References.svelte";
+  import Strategy from "./Strategy.svelte";
   import {
     factors,
     metrics,
@@ -136,17 +137,17 @@
   onMount(() => {
     void load();
   });
-  async function open(test?: Test) {
+  async function open(test?: Test, proposal?: Design) {
     selected = test;
     draft = test
       ? structuredClone($state.snapshot(test.design))
-      : {
+      : (proposal ?? {
           hypothesis: "",
           metric: "saves",
           factor: "opening",
           format: "reel",
           variants: [...examples.opening],
-        };
+        });
     picks = {};
     confirmed = {};
     search = "";
@@ -159,6 +160,16 @@
     editing = true;
     await tick();
     editor?.focus();
+  }
+  function plan(design: Design, repeat: string | null) {
+    const original = data?.tests.find((test) => test.id === repeat);
+    if (repeat && !original) {
+      error = "Test źródłowy jest niedostępny. Odśwież wyniki.";
+      return;
+    }
+    const draft = structuredClone(design);
+    if (original) draft.variants = [...original.design.variants];
+    void open(undefined, draft);
   }
   function save() {
     const cohorts = { groups, organic: chosen.filter((id) => confirmed[id]) };
@@ -205,6 +216,9 @@
   </p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <p role="status">{busy ? "Aktualizuję…" : message}</p>
+  {#if !sample && data && !busy && !editing && !error}
+    <Strategy {plan} bound={data.bound} />
+  {/if}
   {#if editing}
     <article>
       <h2>{selected ? "Zmień grupy" : "Zaplanuj test"}</h2>

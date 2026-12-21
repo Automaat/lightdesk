@@ -170,11 +170,16 @@ async fn setup(app: &App, db: &tokio_postgres::Client) -> (Service, Arc<Fixture>
     .unwrap();
     let base = listen(
         svc.routes()
+            .merge(crate::experiments::routes())
             .route(
                 "/api/agent/instagram-history",
                 get(crate::archive::agent::instagram_history),
             )
             .route("/api/analysis", get(crate::analysis::read))
+            .route(
+                "/api/agent/editorial-strategy",
+                get(crate::archive::agent::strategy),
+            )
             .route(
                 "/api/agent/youtube-history",
                 get(crate::archive::agent::history),

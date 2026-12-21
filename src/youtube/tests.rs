@@ -352,7 +352,7 @@ async fn database_snapshots_youtube() {
         return;
     }
     let (app, mut db, schema) = crate::archive::tests::db_fixture().await;
-    db.batch_execute("ALTER TABLE agent_reads DROP CONSTRAINT agent_reads_tools_v4; ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools_v2 CHECK(tool IN ('growth','insights'))").await.unwrap();
+    db.batch_execute("ALTER TABLE agent_reads DROP CONSTRAINT agent_reads_tools_v5; ALTER TABLE agent_reads ADD CONSTRAINT agent_reads_tools_v2 CHECK(tool IN ('growth','insights'))").await.unwrap();
     db.batch_execute(include_str!("../schema.sql"))
         .await
         .unwrap();

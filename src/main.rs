@@ -563,6 +563,10 @@ async fn main() -> Result<()> {
         )
         .route("/api/agent/youtube-history", get(archive::agent::history))
         .route(
+            "/api/agent/editorial-strategy",
+            get(archive::agent::strategy),
+        )
+        .route(
             "/api/agent/cross-platform-insights",
             get(archive::agent::cross_platform),
         )

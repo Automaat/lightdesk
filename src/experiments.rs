@@ -10,14 +10,18 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_postgres::Transaction;
 
+pub(crate) mod strategy;
+
 #[cfg(test)]
 mod tests;
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/experiments", get(list).post(change))
+    Router::new()
+        .route("/api/experiments", get(list).post(change))
+        .route("/api/experiments/strategy", get(strategy::panel))
 }
 
-#[derive(Deserialize, Serialize, Clone, Copy)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Factor {
     Opening,
@@ -27,7 +31,7 @@ enum Factor {
     Timing,
 }
 
-#[derive(Deserialize, Serialize, Clone, Copy)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Metric {
     Saves,
@@ -36,7 +40,7 @@ enum Metric {
     Watch,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Design {
     hypothesis: String,
