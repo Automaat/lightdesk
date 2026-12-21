@@ -654,6 +654,41 @@ async fn database_snapshots_planner_series_approval() {
     );
     sync(&app, cfg.clone(), 1).await.unwrap();
     assert_eq!(read().await.unwrap().0["approved"], true);
+    let sibling_rights = |expected: &str, target: &str| {
+        review(
+            State(app.clone()),
+            scope.clone(),
+            Path(1),
+            Json(Review {
+                asset: "2".into(),
+                revision: "b".repeat(64),
+                action: "rights".into(),
+                kind: None,
+                target: target.into(),
+                expected: expected.into(),
+            }),
+        )
+    };
+    let _ = sibling_rights("unknown", "blocked").await.unwrap();
+    let blocked = read().await.unwrap().0;
+    assert!(!blocked["cards"][0]["why"].to_string().contains("razem 2"));
+    assert_eq!(blocked["fingerprint"], draft["fingerprint"]);
+    assert_eq!(blocked["approved"], true);
+    let _ = sibling_rights("blocked", "unknown").await.unwrap();
+    assert!(
+        read().await.unwrap().0["cards"][0]["why"]
+            .to_string()
+            .contains("razem 2")
+    );
+    rusqlite::Connection::open(&cfg.catalog)
+        .unwrap()
+        .execute("DELETE FROM moments WHERE asset=2", [])
+        .unwrap();
+    sync(&app, cfg.clone(), 1).await.unwrap();
+    let removed = read().await.unwrap().0;
+    assert!(!removed["cards"][0]["why"].to_string().contains("razem 2"));
+    assert_eq!(removed["fingerprint"], draft["fingerprint"]);
+    assert_eq!(removed["approved"], true);
     let _ = change(&app, &cfg, "rights", "", "unknown", "allowed")
         .await
         .unwrap();

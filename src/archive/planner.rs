@@ -7,7 +7,6 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime, Weekday};
 mod automatic;
 #[cfg(test)]
 mod tests;
-use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -425,7 +424,7 @@ fn card(slot: &Slot, pool: &Pool, week: NaiveDate) -> Value {
         if !a.ready {
             warnings.push("Potwierdź prawa do tej wersji w archiwum.".into());
         }
-        why.extend(a.reasons.iter().cloned());
+        why.extend(a.reasons[..a.capture_reason_count].iter().cloned());
     } else {
         warnings
             .push("Wersja zmieniona lub niedostępna. Wymień materiał albo usuń pozycję.".into());
@@ -445,22 +444,34 @@ struct Plan {
 
 impl Plan {
     fn present(&self, week: NaiveDate, pool: &Pool) -> Value {
-        let cards: Vec<_> = self
-            .draft
-            .iter()
-            .flat_map(|d| &d.slots)
-            .map(|s| card(s, pool, week))
-            .collect();
-        let fingerprint = digest(&SHA256, json!([week, cards]).to_string().as_bytes())
-            .as_ref()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
+        let slots = self.draft.iter().flat_map(|d| &d.slots);
+        let mut cards: Vec<_> = slots.clone().map(|s| card(s, pool, week)).collect();
+        let fingerprint_for =
+            |cards: &[Value]| super::renders::hash(json!([week, cards]).to_string().as_bytes());
+        let fingerprint = fingerprint_for(&cards);
+        // Series scores describe the surrounding archive, not the selected version.
+        for (slot, card) in slots.zip(&mut cards) {
+            if let Some(item) = slot.current(&pool.items)
+                && let Some(why) = card["why"].as_array_mut()
+            {
+                why.extend(
+                    item.reasons[item.capture_reason_count..]
+                        .iter()
+                        .cloned()
+                        .map(Value::String),
+                );
+            }
+        }
         let ready = !cards.is_empty()
             && cards
                 .iter()
                 .all(|c| c["ready"] == true && c["slot"]["proposal"]["accepted"] != false);
-        let approved = ready && self.approval.as_ref() == Some(&fingerprint);
+        // Previously stored approvals included all displayed reasons.
+        let approved = ready
+            && self
+                .approval
+                .as_ref()
+                .is_some_and(|saved| saved == &fingerprint || saved == &fingerprint_for(&cards));
         let choices: Vec<_> = pool
             .items
             .iter()

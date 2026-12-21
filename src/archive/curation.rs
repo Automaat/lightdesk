@@ -143,6 +143,8 @@ pub(super) struct Item {
     cooling: bool,
     pub(super) ready: bool,
     pub(super) score: i32,
+    #[serde(skip)]
+    pub(super) capture_reason_count: usize,
     pub(super) reasons: Vec<String>,
 }
 
@@ -497,6 +499,7 @@ impl Item {
                 "Ta wersja jest w portfolio",
             );
         }
+        self.capture_reason_count = self.reasons.len();
         match mode {
             Mode::Series => {
                 if let Some((_, count, key)) = self
