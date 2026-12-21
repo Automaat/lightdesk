@@ -103,7 +103,7 @@ fn count(value: &Value) -> Option<u64> {
     value.as_u64().or_else(|| value.as_str()?.parse().ok())
 }
 
-pub(in crate::youtube) fn safe_label(s: &str, ids: &[&str]) -> Option<String> {
+pub(crate) fn safe_label(s: &str, ids: &[&str]) -> Option<String> {
     let clean = label(s);
     let lower = clean.to_ascii_lowercase();
     if ["http", "youtu", "www.", "://", "watch?", "v="]

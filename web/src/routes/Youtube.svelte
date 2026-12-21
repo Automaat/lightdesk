@@ -1,4 +1,5 @@
 <script lang="ts">
+  import VideoHistory from "./VideoHistory.svelte";
   import { onMount } from "svelte";
   import { request } from "./request";
   import Matches, { type Board } from "./Matches.svelte";
@@ -383,6 +384,7 @@
               stronę.
             </p>
           </details>
+          {#key info.connected_at}<VideoHistory board={info.matches} />{/key}
         {:else}
           <p>Oczekiwanie na pierwszy odczyt historii.</p>
         {/if}

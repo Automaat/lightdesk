@@ -47,6 +47,36 @@ async fn database_snapshots_historical_matches() {
     assert_eq!(first["confirmed"][0]["source"], "automatic");
     assert_eq!(first["suggested"].as_array().unwrap().len(), 4);
     let automatic = &first["confirmed"][0];
+    let history = async || {
+        client
+            .get(format!(
+                "{base}/api/agent/instagram-history?dimension=hook&metric=skip"
+            ))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let instagram = history().await;
+    assert_eq!(instagram["summary"]["count"], 8);
+    assert_eq!(instagram["coverage"]["hook"], 0);
+    assert_eq!(instagram["summary"]["n"], 0);
+    assert!(!instagram.to_string().contains("Hidden_"));
+    let linked: Vec<_> = instagram["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| !r["confirmed_video_ref"].is_null())
+        .collect();
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0]["confirmed_video_ref"], automatic["video_ref"]);
+    for key in ["untrusted_topic", "untrusted_hook", "duration_s", "value"] {
+        assert!(linked[0][key].is_null())
+    }
     db.batch_execute(
         "UPDATE snapshots SET title='Północne światło Islandii 🌫️🌫️🌫️🌫️🌫️🌫️ Część 2'
         WHERE media_id='61234567891' AND observed_at>'2021-01-03'",
@@ -55,6 +85,13 @@ async fn database_snapshots_historical_matches() {
     .unwrap();
     let truncated = status().await;
     assert_eq!(truncated["confirmed"], json!([]));
+    assert!(
+        history().await["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["confirmed_video_ref"].is_null())
+    );
     assert!(
         truncated["suggested"]
             .as_array()

@@ -7,9 +7,9 @@ mod fetch;
 mod read;
 #[cfg(test)]
 mod tests;
-pub(super) use fetch::safe_label;
-pub(super) use read::overview;
+pub(crate) use fetch::safe_label;
 pub(crate) use read::{Args, Response, read};
+pub(super) use read::{overview, panel};
 
 // All-letter IDs look like words. Until discovery completes, every candidate
 // needs protection, including uploads not yet present in the local catalog.

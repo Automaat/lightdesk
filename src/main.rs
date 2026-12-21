@@ -425,12 +425,19 @@ async fn latest(app: &App) -> Result<Vec<Post>, Error> {
 }
 
 async fn latest_in(db: &impl tokio_postgres::GenericClient) -> Result<Vec<Post>, Error> {
+    history_in(db, Some(2000)).await
+}
+
+async fn history_in(
+    db: &impl tokio_postgres::GenericClient,
+    limit: Option<i64>,
+) -> Result<Vec<Post>, Error> {
     let rows = db
         .query(
             "SELECT * FROM (SELECT DISTINCT ON(media_id) * FROM snapshots
       ORDER BY media_id, observed_at DESC) latest CROSS JOIN profile
-      ORDER BY published_at DESC,media_id LIMIT 2000",
-            &[],
+      ORDER BY published_at DESC,media_id LIMIT $1",
+            &[&limit],
         )
         .await?;
     Ok(rows.into_iter().map(post_row).collect())
@@ -550,6 +557,10 @@ async fn main() -> Result<()> {
     let youtube = youtube::Service::load();
     let routes = Router::new()
         .merge(youtube.routes())
+        .route(
+            "/api/agent/instagram-history",
+            get(archive::agent::instagram_history),
+        )
         .route("/api/agent/youtube-history", get(archive::agent::history))
         .route(
             "/api/agent/cross-platform-insights",

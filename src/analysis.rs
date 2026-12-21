@@ -1,9 +1,13 @@
-use crate::{App, Error, Post, audit::median, data, latest_in};
+use crate::{App, Error, Post, audit::median, data, history_in};
 use axum::{
     Json,
     extract::{Query, State},
 };
-use chrono::Datelike;
+use chrono::{DateTime, Datelike, Utc};
+use schemars::JsonSchema;
+
+mod history;
+pub(crate) use history::{Args, Page, agent_page};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,17 +21,19 @@ pub struct Options {
     metric: Metric,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, JsonSchema, Serialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Dimension {
     #[default]
     Format,
     Topic,
+    Hook,
+    Duration,
     Month,
     Caption,
 }
 
-#[derive(Default, Copy, Clone, Deserialize)]
+#[derive(Default, Copy, Clone, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Metric {
     #[default]
@@ -67,13 +73,26 @@ impl Metric {
 #[derive(Serialize)]
 struct Row {
     media_id: String,
+    title: String,
+    format: String,
+    published_at: DateTime<Utc>,
+    observed_at: DateTime<Utc>,
+    hook: Option<String>,
+    duration_s: Option<i64>,
+    reach: Option<i64>,
+    saves: Option<i64>,
+    shares: Option<i64>,
+    follows: Option<i64>,
+    avg_watch_ms: Option<i64>,
+    skip_pct: Option<f64>,
+    confirmed_video_ref: Option<String>,
     topic: Option<String>,
     local: Option<String>,
     group: Option<String>,
     value: Option<f64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema, Clone)]
 struct Stats {
     count: usize,
     n: usize,
@@ -108,11 +127,23 @@ fn stats(rows: &[&Row], metric: Metric) -> Stats {
     }
 }
 
+#[derive(Serialize, JsonSchema, Default)]
+struct Coverage {
+    first_publication: Option<String>,
+    last_publication: Option<String>,
+    topic: usize,
+    hook: usize,
+    duration_s: usize,
+    avg_watch_ms: usize,
+    skip_pct: usize,
+}
+
 #[derive(Serialize)]
 pub struct Analysis {
     year: Option<i32>,
     years: BTreeSet<i32>,
     summary: Stats,
+    coverage: Coverage,
     groups: Vec<(Option<String>, Stats)>,
     rows: Vec<Row>,
     unknown_promotion: usize,
@@ -153,6 +184,15 @@ fn analyze(
         let group = match opts.dimension {
             Dimension::Format => Some(p.format.clone()),
             Dimension::Topic => topic.clone(),
+            Dimension::Hook => p.hook.clone(),
+            Dimension::Duration => p.duration_s.map(|seconds| {
+                match seconds {
+                    ..=15 => "1–15 s",
+                    16..=30 => "16–30 s",
+                    _ => "31+ s",
+                }
+                .to_owned()
+            }),
             Dimension::Month => Some(p.published_at.format("%Y-%m").to_string()),
             Dimension::Caption => p.caption_chars.map(|n| {
                 match n {
@@ -167,6 +207,19 @@ fn analyze(
         rows.push(Row {
             value: opts.metric.value(&p),
             media_id: p.media_id,
+            format: p.format,
+            title: p.title,
+            published_at: p.published_at,
+            observed_at: p.observed_at,
+            hook: p.hook,
+            duration_s: p.duration_s,
+            reach: p.reach,
+            saves: p.saves,
+            shares: p.shares,
+            follows: p.follows,
+            avg_watch_ms: p.avg_watch_ms,
+            skip_pct: p.skip_pct,
+            confirmed_video_ref: None,
             topic,
             local,
             group,
@@ -188,7 +241,18 @@ fn analyze(
         .map(|(k, r)| (k, stats(&r, opts.metric)))
         .collect();
     let summary = stats(&rows.iter().collect::<Vec<_>>(), opts.metric);
+    let dates = rows.iter().map(|r| r.published_at);
+    let coverage = Coverage {
+        first_publication: dates.clone().min().map(|d| d.to_rfc3339()),
+        last_publication: dates.max().map(|d| d.to_rfc3339()),
+        topic: rows.iter().filter(|r| r.topic.is_some()).count(),
+        hook: rows.iter().filter(|r| r.hook.is_some()).count(),
+        duration_s: rows.iter().filter(|r| r.duration_s.is_some()).count(),
+        avg_watch_ms: rows.iter().filter(|r| r.avg_watch_ms.is_some()).count(),
+        skip_pct: rows.iter().filter(|r| r.skip_pct.is_some()).count(),
+    };
     Ok(Analysis {
+        coverage,
         year,
         years,
         summary,
@@ -206,6 +270,10 @@ pub async fn read(
     if opts.sample {
         return analyze(data::parse(crate::EXAMPLE)?, BTreeMap::new(), opts).map(Json);
     }
+    load(&app, opts, false).await.map(Json)
+}
+
+async fn load(app: &App, opts: Options, agent: bool) -> Result<Analysis, Error> {
     let mut db = app.connect().await?;
     let tx = db
         .build_transaction()
@@ -213,15 +281,20 @@ pub async fn read(
         .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
         .start()
         .await?;
-    let posts = latest_in(&tx).await?;
+    let posts = history_in(&tx, None).await?;
     let topics = tx
         .query("SELECT media_id,topic FROM post_topics", &[])
         .await?
         .into_iter()
         .map(|r| (r.get(0), r.get(1)))
         .collect();
+    let mut links = crate::youtube::confirmed_videos(&tx, agent).await?;
     tx.commit().await?;
-    analyze(posts, topics, opts).map(Json)
+    let mut data = analyze(posts, topics, opts)?;
+    for row in &mut data.rows {
+        row.confirmed_video_ref = links.remove(&row.media_id);
+    }
+    Ok(data)
 }
 
 #[derive(Deserialize)]

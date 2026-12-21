@@ -9,6 +9,8 @@ pub(crate) struct Args {
     /// 1–20, default 10
     pub limit: Option<u8>,
     pub cursor: Option<String>,
+    /// Optional local reference for catalog, videos or retention.
+    pub video_ref: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -68,6 +70,8 @@ pub(in crate::youtube) async fn overview(tx: &Transaction<'_>) -> Result<Option<
 struct Cursor {
     binding: String,
     section: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_ref: Option<String>,
     through: i64,
     job: i64,
     offset: usize,
@@ -87,9 +91,26 @@ impl Cursor {
 }
 
 pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
+    query(app, args, true).await
+}
+
+pub(in crate::youtube) async fn panel(
+    State(app): State<App>,
+    axum::extract::Query(args): axum::extract::Query<Args>,
+) -> Result<Json<Response>, Error> {
+    query(&app, args, false).await.map(Json)
+}
+
+async fn query(app: &App, args: Args, agent: bool) -> Result<Response, Error> {
     let section = args.section.unwrap_or_else(|| "overview".into());
     let limit = usize::from(args.limit.unwrap_or(10));
-    if !(1..=20).contains(&limit)
+    let filterable = matches!(section.as_str(), "catalog" | "videos" | "retention");
+    if (!agent && !filterable)
+        || args
+            .video_ref
+            .as_ref()
+            .is_some_and(|s| !filterable || s.is_empty() || s.len() > 64)
+        || !(1..=20).contains(&limit)
         || !matches!(
             section.as_str(),
             "overview"
@@ -137,7 +158,7 @@ pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
     else {
         return Ok(result);
     };
-    if !setting.get::<_, bool>(0) {
+    if agent && !setting.get::<_, bool>(0) {
         result.state = "private";
         return Ok(result);
     }
@@ -182,6 +203,7 @@ pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
                         binding: board.revision.clone(),
                         section: section.clone(),
                         offset: start + offset,
+                        video_ref: None,
                         through: 0,
                         job: 0,
                         fetched: None,
@@ -206,6 +228,7 @@ pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
         None => Cursor {
             binding: binding.clone(),
             section: section.clone(),
+            video_ref: args.video_ref.clone(),
             through,
             job: 0,
             offset: 0,
@@ -213,6 +236,7 @@ pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
         },
     };
     if cursor.section != *section
+        || cursor.video_ref != args.video_ref
         || cursor.binding != binding
         || cursor.through > through
         || cursor.job < 0
@@ -224,9 +248,10 @@ pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
     let jobs=tx.query("SELECT j.*,u.ref,c.items[1] AS kind
         FROM youtube_history_jobs j LEFT JOIN youtube_uploads u USING(video)
         LEFT JOIN youtube_history_jobs c ON c.video=j.video AND c.section='classification' AND c.fetched>now()-interval '28 days'
-        WHERE j.section=$1 AND j.id BETWEEN $2 AND $3 AND (j.video IS NULL OR u.seen>now()-interval '28 days')
+        WHERE j.section=$1 AND j.id BETWEEN $2 AND $3
+        AND ($4::text IS NULL OR u.ref=$4) AND (j.video IS NULL OR u.seen>now()-interval '28 days')
         AND (j.fetched IS NULL OR j.fetched>now()-interval '28 days')
-        ORDER BY j.id LIMIT 21",&[section,&cursor.job,&cursor.through]).await?;
+        ORDER BY j.id LIMIT 21",&[section,&cursor.job,&cursor.through,&args.video_ref]).await?;
     if cursor.job != 0
         && jobs.first().is_none_or(|r| {
             r.get::<_, i64>("id") != cursor.job
@@ -259,6 +284,7 @@ pub(crate) async fn read(app: &App, args: Args) -> Result<Response, Error> {
             let next = Cursor {
                 binding: binding.clone(),
                 section: section.clone(),
+                video_ref: args.video_ref.clone(),
                 through: cursor.through,
                 job: id,
                 offset,
