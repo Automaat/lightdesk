@@ -131,7 +131,11 @@ impl Draft {
 async fn change(State(app): State<App>, Json(change): Json<Change>) -> Reply {
     let mut db = app.connect().await?;
     let tx = db.transaction().await?;
-    tx.query_one("SELECT one FROM instagram FOR UPDATE", &[])
+    // Match erasure's lock order. A replaced account invalidates a waiting save.
+    tx.query_opt("SELECT one FROM instagram FOR UPDATE", &[])
+        .await?
+        .ok_or(Error::ContentChanged)?;
+    tx.batch_execute("LOCK TABLE weekly_plans IN SHARE ROW EXCLUSIVE MODE")
         .await?;
     let (drafts, edit) = match change {
         Change::Add { drafts } => {
@@ -166,6 +170,16 @@ async fn change(State(app): State<App>, Json(change): Json<Change>) -> Reply {
     };
     for d in drafts {
         let cover = d.validate().await?;
+        if tx
+            .query_opt(
+                "SELECT 1 FROM editorial_slots WHERE day=$1 AND slot=$2 LIMIT 1",
+                &[&d.day, &d.slot],
+            )
+            .await?
+            .is_some()
+        {
+            return Err(Error::ContentChanged);
+        }
         if let Some(id) = &d.source
             && tx
                 .query_opt("SELECT 1 FROM snapshots WHERE media_id=$1 LIMIT 1", &[id])

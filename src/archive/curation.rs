@@ -109,6 +109,8 @@ impl Options {
 
 #[derive(Serialize, Default)]
 pub(super) struct Item {
+    #[serde(skip)]
+    pub(super) has_preview: bool,
     pub(super) trip: String,
     pub(super) asset: String,
     pub(super) revision: String,
@@ -214,7 +216,7 @@ async fn load(
     let month = options.month.unwrap_or(now.month());
     let mut usage = Usage::read(tx, library, selected, allowed).await?;
     let sql = "SELECT asset,revision,kind,captured,duration_ms,event_id,labels,edits,present,rights,changed,
-        trip,offline,disposition,topic,place,occasion,curation_version,rights_version
+        trip,offline,disposition,topic,place,occasion,curation_version,rights_version,preview IS NOT NULL AS has_preview
         FROM archive_assets JOIN archive_sync USING(library,trip)
         WHERE library=$1 AND trip=ANY($2) ORDER BY present DESC,kind,asset";
     let rows = tx.query(sql, &[&library, &selected]).await?;
@@ -310,6 +312,7 @@ impl Usage {
             .max()
             .copied();
         Item {
+            has_preview: row.get("has_preview"),
             trip: row.get::<_, i64>("trip").to_string(),
             asset: id.to_string(),
             revision,

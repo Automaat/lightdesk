@@ -32,6 +32,60 @@ fn separates_formats_and_missing_observations() {
 }
 
 #[tokio::test]
+async fn database_snapshots_content_erase_during_save() {
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let (app, mut db, schema) = crate::archive::tests::db_fixture().await;
+    let draft = || {
+        serde_json::from_value(json!({"action":"add","drafts":[{
+        "day":"2027-01-03","slot":"17:35","title":"Coast","caption":"","kind":"image","stage":"draft"
+    }]})).unwrap()
+    };
+    let erase = db.transaction().await.unwrap();
+    erase
+        .query_one("SELECT one FROM instagram FOR UPDATE", &[])
+        .await
+        .unwrap();
+    let saving = tokio::spawn(change(State(app.clone()), Json(draft())));
+    // Let the save reach the account lock before erasure needs the calendar.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !erase
+            .query_one(
+                "SELECT EXISTS(SELECT FROM pg_locks
+            WHERE relation='instagram'::regclass AND mode='RowShareLock'
+            AND pid<>pg_backend_pid() AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    erase
+        .batch_execute(
+            "DELETE FROM weekly_plans; DELETE FROM instagram;
+        INSERT INTO instagram(disabled) VALUES(true)",
+        )
+        .await
+        .unwrap();
+    erase.commit().await.unwrap();
+    assert!(matches!(saving.await.unwrap(), Err(Error::ContentChanged)));
+    assert_eq!(
+        board(State(app.clone())).await.unwrap().0["drafts"],
+        json!([])
+    );
+    assert!(change(State(app), Json(draft())).await.is_ok());
+    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn database_snapshots_content() {
     if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
         return;

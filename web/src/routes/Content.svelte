@@ -15,13 +15,51 @@
     type Board,
     type Draft,
     type Entry,
+    type Kind,
     type HistoryItem,
   } from "./content";
   import ContentInsights from "./ContentInsights.svelte";
   import ReelOutcomes from "./ReelOutcomes.svelte";
   import DraftEditor from "./DraftEditor.svelte";
 
-  let { connected }: { connected: boolean } = $props();
+  let {
+    connected,
+    prepared,
+    openPlan,
+  }: {
+    connected: boolean;
+    prepared: string;
+    openPlan: (date: string) => void;
+  } = $props();
+  type PlannedCard = {
+    date: string;
+    slot: {
+      pillar: string;
+      proposal?: { time: string; format: Kind; accepted: boolean };
+    };
+  };
+  let calendar = $state<PlannedCard[]>([]);
+  $effect(() => {
+    const date = week;
+    void prepared;
+    let active = true;
+    calendar = [];
+    request("/api/archive")
+      .then(async ({ trips }) => {
+        if (!active || !trips.length) return;
+        const plan = await request("/api/plan/" + date);
+        if (active)
+          calendar = plan.cards.filter(
+            (card: PlannedCard) => card.slot.proposal,
+          );
+      })
+      .catch(() => {
+        if (active) notice = "Nie udało się odczytać planu tygodnia.";
+      });
+    return () => {
+      active = false;
+    };
+  });
   const today = localDay(new Date());
   let week = $state(monday(today)),
     data = $state<Board>(),
@@ -109,6 +147,9 @@
     const used = new Set(
       entries.filter((e) => e.day === day).map((e) => e.slot),
     );
+    for (const card of calendar)
+      if (card.date === day && card.slot.proposal)
+        used.add(card.slot.proposal.time);
     const slot =
       ["18:00", "12:00", "09:00", "20:00"].find((x) => !used.has(x)) ?? "17:00";
     editor = {
@@ -141,7 +182,12 @@
     if (!data) return;
     const target = days[6] <= today ? shift(monday(today), 7) : week;
     navigate(target);
-    proposals = proposeWeek(data, target, today);
+    proposals = proposeWeek(
+      data,
+      target,
+      today,
+      calendar.map((c) => c.date),
+    );
     if (!proposals.length) notice = "Brak wolnych dni. Wybierz inny tydzień.";
   }
 </script>
@@ -231,6 +277,27 @@
                     >
                   </button>
                 {/each}
+                {#each calendar.filter((c) => c.date === day) as card}
+                  {#if card.slot.proposal}
+                    {@const p = card.slot.proposal}
+                    <button
+                      class="event"
+                      disabled={busy}
+                      onclick={() => openPlan(week)}
+                    >
+                      <span
+                        ><span class="meta"
+                          >{p.time} · {formats[p.format]} · Plan tygodnia</span
+                        >
+                        <strong
+                          >{card.slot.pillar} · {p.accepted
+                            ? "Do przygotowania"
+                            : "Do oceny"}</strong
+                        ></span
+                      >
+                    </button>
+                  {/if}
+                {/each}
                 {#each proposals.filter((p) => p.day === day) as d}
                   <div class="proposal">
                     <span class="meta"
@@ -238,7 +305,7 @@
                     ><strong>{d.title}</strong>
                   </div>
                 {/each}
-                {#if !dayItems.length && !proposals.some((p) => p.day === day)}
+                {#if !dayItems.length && !calendar.some((c) => c.date === day) && !proposals.some((p) => p.day === day)}
                   <button class="empty" onclick={() => create(day)}
                     >Dodaj szkic</button
                   >

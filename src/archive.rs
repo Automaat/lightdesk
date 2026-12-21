@@ -43,6 +43,8 @@ pub fn routes(config: Option<Config>, renderer: Option<renders::Engine>) -> Rout
             get(portfolio::list).post(portfolio::change),
         )
         .route("/api/archive", get(trips))
+        .route("/api/plan/prepare", post(planner::prepare))
+        .route("/api/agent/weekly-plan/{week}", get(agent::weekly))
         .route("/api/plan/{week}", get(planner::read).post(planner::update))
         .route("/api/shortlist", get(curation::shortlist))
         .route("/api/archive/{trip}/curate", post(curation::curate))

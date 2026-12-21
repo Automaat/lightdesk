@@ -166,6 +166,86 @@ async fn wire(
 }
 
 #[tokio::test]
+async fn database_snapshots_weekly_agent_gaps() {
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let (_dir, cfg) = setup_with_digest(&"a".repeat(64));
+    let (app, db, schema) = db_fixture().await;
+    let monday = "2099-01-05";
+    let library = cfg.library.clone();
+    let agent = Agent::new(app.clone(), move || Some(cfg.clone()));
+    assert!(
+        weekly_response(agent.clone(), monday.into())
+            .await
+            .unwrap()
+            .0
+            .days
+            .is_empty()
+    );
+    assert_eq!(
+        db.query_one("SELECT count(*) FROM weekly_plans", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        0
+    );
+    let draft = json!({"settings":{"count":3,"pillars":["Kulisy"],"goals":["growth"],"language":"pl"},
+        "slots":[{"day":1,"pillar":"Kulisy","goal":"growth","language":"pl","trip":"","asset":"","revision":"",
+            "proposal":{"time":"18:00","format":"reel","accepted":false}}]});
+    db.execute(
+        "INSERT INTO weekly_plans(library,monday,trips,draft) VALUES($1,'2099-01-05','{}',$2)",
+        &[&library, &draft.to_string()],
+    )
+    .await
+    .unwrap();
+    let http = weekly_response(agent.clone(), monday.into())
+        .await
+        .unwrap()
+        .0;
+    let mcp = agent
+        .weekly_plan(Parameters(Week {
+            monday: monday.into(),
+        }))
+        .await
+        .unwrap()
+        .0;
+    let bytes = serde_json::to_vec(&http).unwrap();
+    assert!(bytes.len() <= MAX_BYTES);
+    assert_eq!(bytes, serde_json::to_vec(&mcp).unwrap());
+    let card = &http.days[0];
+    assert!(card.proposal.is_none() && !card.ready && !card.preview_available);
+    assert_eq!(card.local_time.as_deref(), Some("18:00"));
+    assert_eq!(card.format.as_deref(), Some("reel"));
+    assert!(card.untrusted_reason.is_some());
+    assert!(
+        weekly_response(Agent::new(app, || None), monday.into())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        db.query_one(
+            "SELECT count(*) FROM agent_reads WHERE tool='weekly_plan'",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        4
+    );
+    assert_eq!(
+        db.query_one("SELECT draft FROM weekly_plans", &[])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        draft.to_string()
+    );
+    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn database_snapshots_agent() {
     if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
         return;
