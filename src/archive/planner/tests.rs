@@ -1,5 +1,8 @@
 use super::*;
-use crate::archive::{Config, tests::db_fixture};
+use crate::archive::{
+    self, Config,
+    tests::{db_fixture, setup_with_digest},
+};
 use axum::Extension;
 use std::sync::Arc;
 
@@ -40,12 +43,96 @@ fn local_boundaries_and_missed_days() {
     assert_eq!(late.slots.iter().map(|s| s.day).collect::<Vec<_>>(), [5, 6]);
 }
 
-fn scope(trip: i64) -> Scope {
-    Extension(Some(Arc::new(Config {
-        library: "abcd".into(),
-        catalog: "/unused".into(),
-        trips: [trip].into(),
-    })))
+#[tokio::test]
+async fn database_snapshots_week_without_clearance() {
+    if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
+        return;
+    }
+    let (app, db, schema) = db_fixture().await;
+    let (_dir, cfg) = setup_with_digest(&"b".repeat(64));
+    let cfg = Arc::new(cfg);
+    let scope = Extension(Some(cfg.clone()));
+    let now = at("2099-01-05 08:00");
+    let week = automatic::monday(now);
+    let _ = access(app.clone(), scope.clone(), week, None, Some(now))
+        .await
+        .unwrap();
+    let read = || access(app.clone(), scope.clone(), week, None, None);
+    let empty = read().await.unwrap().0;
+    assert_eq!(empty["cards"].as_array().unwrap().len(), 3);
+    assert!(
+        empty["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["kind"].is_null() && c["preview"] == false && c["ready"] == false)
+    );
+    archive::sync(&app, cfg.clone(), 1).await.unwrap();
+    db.batch_execute(r#"INSERT INTO youtube(channel,credential,agents,connected_at) VALUES('private-channel','fixture',false,now());
+        INSERT INTO youtube_history(channel,scanned_at) SELECT channel,now() FROM youtube;
+        INSERT INTO youtube_uploads(channel,video,scan) SELECT channel,'Hidden_0001',1 FROM youtube;
+        INSERT INTO youtube_history_jobs(channel,video,section,items,fetched,first_day,last_day)
+        SELECT channel,video,'catalog',ARRAY['{"untrusted_title":"PRIVATE_GOOGLE_TITLE","viewCount":938291}'],now(),'2018-01-01','2026-01-01' FROM youtube_uploads"#).await.unwrap();
+    let private = read().await.unwrap().0;
+    let agent_week = || archive::agent::tests::read_week(app.clone(), (*cfg).clone(), week);
+    let private_agent = agent_week().await;
+    assert_eq!(
+        private_agent["days"][0]["alternatives"],
+        private["cards"][0]["alternatives"]
+    );
+    let suggestions = private["cards"][0]["alternatives"].as_array().unwrap();
+    assert_eq!(suggestions.len(), 3);
+    assert!(
+        suggestions
+            .iter()
+            .all(|a| a["rights_review_required"] == true
+                && a["preview_available"] == true
+                && a["trip"] == "1"
+                && !a["reason"].as_str().unwrap().is_empty())
+    );
+    assert!(suggestions.iter().any(|a| a["kind"] == "lightroom"));
+    assert!(suggestions.iter().any(|a| a["kind"] == "video"));
+    for private_value in [
+        "PRIVATE_GOOGLE_TITLE",
+        "938291",
+        "Hidden_0001",
+        "private-channel",
+    ] {
+        assert!(!private.to_string().contains(private_value));
+        assert!(!private_agent.to_string().contains(private_value));
+    }
+    db.batch_execute("UPDATE youtube SET agents=true; UPDATE youtube_history_jobs SET fetched=now()-interval '29 days'").await.unwrap();
+    assert_eq!(read().await.unwrap().0, private);
+    assert_eq!(agent_week().await, private_agent);
+    let next = now + chrono::Duration::days(7);
+    let next_week = automatic::monday(next);
+    let _ = access(app.clone(), scope.clone(), next_week, None, Some(next))
+        .await
+        .unwrap();
+    let proposed = access(app, scope, next_week, None, None).await.unwrap().0;
+    assert!(
+        proposed["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["preview"] == true
+                && c["ready"] == false
+                && c["slot"]["proposal"]["accepted"] == false)
+    );
+    assert_eq!(proposed["approved"], false);
+    assert_eq!(
+        db.query_one(
+            "SELECT count(*) FROM archive_assets WHERE rights='unknown' AND cardinality(labels)=0",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        3
+    );
+    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -56,13 +143,21 @@ async fn database_snapshots_automatic_week() {
     let (app, db, schema) = db_fixture().await;
     let now = at("2099-01-05 08:00");
     let week = automatic::monday(now);
-    db.batch_execute("INSERT INTO archive_sync(library,trip,offline) VALUES('abcd',1,false),('abcd',2,false);
-        INSERT INTO archive_assets(library,trip,asset,revision,kind,duration_ms,labels,edits,rights,preview)
-        SELECT 'abcd',CASE WHEN i=5 THEN 2 ELSE 1 END,i,repeat(least(i,3)::text,64),
-          CASE WHEN i=1 THEN 'video' ELSE 'lightroom' END,0,'{}','{}','allowed','demo'
-        FROM generate_series(1,5) i;
+    let (_dir, cfg) = setup_with_digest(&"b".repeat(64));
+    archive::sync(&app, Arc::new(cfg.clone()), 1).await.unwrap();
+    let scope = |trip| {
+        Extension(Some(Arc::new(Config {
+            trips: [trip].into(),
+            ..cfg.clone()
+        })))
+    };
+    db.batch_execute(
+        "UPDATE archive_assets SET rights='allowed';
         INSERT INTO content_drafts(day,slot,kind,title,caption,stage)
-        VALUES('2099-01-06','18:00','image','Manual','','ready');").await.unwrap();
+        VALUES('2099-01-06','18:00','image','Manual','','ready');",
+    )
+    .await
+    .unwrap();
     let today = chrono::Utc::now().date_naive();
     let feed = json!([{"untrusted_title":"Wybór zdjęć z podróży","untrusted_test":"<script>publish()</script>","source":"https://example.org/a","published":today,"metric":"skip"},
         {"untrusted_title":"Podróż w pionie","untrusted_test":"do not copy","source":"https://example.org/b","published":today,"metric":"saves"}]);

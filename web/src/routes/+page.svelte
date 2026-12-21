@@ -472,7 +472,7 @@
         }}>Archiwum</button
       >
       <button aria-pressed={view === "plan"} onclick={() => (view = "plan")}
-        >Plan z archiwum</button
+        >Plan tygodnia</button
       >
       <button aria-pressed={view === "inbox"} onclick={() => (view = "inbox")}
         >Skrzynka{#if urgent}

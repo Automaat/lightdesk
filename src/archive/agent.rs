@@ -5,7 +5,7 @@ use axum::{
     Extension,
     extract::{Path, State},
 };
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate, Weekday};
 use rmcp::{
     Json, ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
@@ -168,14 +168,34 @@ struct Week {
     monday: String,
 }
 
+fn week_start(value: &str) -> Option<NaiveDate> {
+    value.parse::<NaiveDate>().ok().filter(|d| {
+        d.to_string() == value && d.weekday() == Weekday::Mon && (2000..=2100).contains(&d.year())
+    })
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct Slot {
     asset: String,
     trip: String,
+    revision: String,
     goal: String,
     language: String,
     #[serde(alias = "pillar")]
     untrusted_pillar: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct Alternative {
+    trip: String,
+    asset: String,
+    revision: String,
+    kind: String,
+    preview_available: bool,
+    rights_review_required: bool,
+    confirmed_publications: usize,
+    recently_planned: bool,
+    reason: String,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -183,6 +203,10 @@ struct Card {
     date: String,
     ready: bool,
     proposal: Option<Slot>,
+    kind: Option<String>,
+    confirmed_publications: Option<usize>,
+    recently_planned: bool,
+    alternatives: Vec<Alternative>,
     local_time: Option<String>,
     format: Option<String>,
     accepted_for_preparation: bool,
@@ -345,7 +369,6 @@ impl Agent {
             return Err(Error::Invalid);
         }
         let query = query.trim().to_lowercase();
-        let trips: Vec<_> = cfg.trips.into_iter().collect();
         let mut db = self.read.connect().await?;
         let tx = db
             .build_transaction()
@@ -353,12 +376,10 @@ impl Agent {
             .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
             .start()
             .await?;
-        let items = curation::candidates(&tx, &cfg.library, &trips).await?;
+        let items = curation::verified_candidates(&tx, Arc::new(cfg), args.trip).await?;
         tx.commit().await?;
-        let trip = args.trip.map(|id| id.to_string());
         let mut matches = items
             .into_iter()
-            .filter(|a| trip.as_ref().is_none_or(|t| *t == a.trip))
             .filter(|a| match args.media {
                 Some(Media::Photo) => matches!(a.kind.as_str(), "lightroom" | "jpeg"),
                 Some(Media::Video) => a.kind == "video",
@@ -396,10 +417,7 @@ impl Agent {
     }
 
     async fn plan(&self, args: Week) -> Result<Plan, Error> {
-        let week = args.monday.parse::<NaiveDate>().map_err(|_| Error::Plan)?;
-        if args.monday != week.to_string() {
-            return Err(Error::Plan);
-        }
+        let week = week_start(&args.monday).ok_or(Error::PlanWeek)?;
         let scope = Extension((self.config)().map(Arc::new));
         let plan = planner::read(State(self.read.clone()), scope, Path(week))
             .await?
@@ -417,6 +435,11 @@ impl Agent {
             days.push(Card {
                 date: c["date"].as_str().ok_or(Error::Plan)?.into(),
                 ready: c["ready"] == true,
+                kind: c["kind"].as_str().map(String::from),
+                confirmed_publications: c["uses"].as_u64().map(|n| n as usize),
+                recently_planned: c["recently_planned"] == true,
+                alternatives: serde_json::from_value(c["alternatives"].clone())
+                    .map_err(|_| Error::Plan)?,
                 local_time: c["slot"]["proposal"]["time"].as_str().map(String::from),
                 format: c["slot"]["proposal"]["format"].as_str().map(String::from),
                 accepted_for_preparation: c["slot"]["proposal"]["accepted"] == true,
@@ -425,11 +448,20 @@ impl Agent {
                 proposal,
             });
         }
-        Ok(Plan {
+        let mut result = Plan {
             monday: args.monday,
             plan_approved: plan["approved"] == true,
             days,
-        })
+        };
+        while serde_json::to_vec(&result).map_err(|_| Error::Plan)?.len() > MAX_BYTES {
+            let longest = result
+                .days
+                .iter_mut()
+                .max_by_key(|day| day.alternatives.len())
+                .ok_or(Error::Plan)?;
+            longest.alternatives.pop().ok_or(Error::Plan)?;
+        }
+        Ok(result)
     }
 }
 
@@ -441,13 +473,16 @@ pub(super) async fn weekly(
 }
 
 async fn weekly_response(agent: Agent, monday: String) -> Result<axum::Json<Plan>, Error> {
+    let invalid_week = week_start(&monday).is_none();
     agent
         .weekly_plan(Parameters(Week { monday }))
         .await
         .map(|Json(data)| axum::Json(data))
         .map_err(|e| {
-            if e == INVALID {
-                Error::Invalid
+            if e == INVALID && invalid_week {
+                Error::PlanWeek
+            } else if e == INVALID {
+                Error::Plan
             } else {
                 Error::Database
             }

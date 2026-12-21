@@ -217,6 +217,16 @@ async fn review(
         {
             return Err(Error::Stale);
         }
+        if target == "allowed" {
+            let source = cfg.clone();
+            let live = tokio::task::spawn_blocking(move || source.read(trip))
+                .await
+                .map_err(|_| Error::Offline)?
+                .map_err(|_| Error::Offline)?;
+            if live.get(&id).is_none_or(|a| a.revision != revision) {
+                return Err(Error::Stale);
+            }
+        }
         tx.execute(
             "UPDATE archive_assets SET rights=$3,changed=false,rights_version=rights_version+1 WHERE library=$1 AND asset=$2",
             &[&cfg.library, &id, &target],

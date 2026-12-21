@@ -40,6 +40,10 @@
     kind: string;
     ready: boolean;
     used: boolean;
+    preview: boolean;
+    uses: number;
+    recently_planned: boolean;
+    reasons: string[];
   };
   type Slot = Ref & {
     proposal?: { time: string; format: Kind; accepted: boolean };
@@ -50,7 +54,8 @@
   };
   type Card = {
     reason?: string;
-    preview?: boolean;
+    preview: boolean;
+    alternatives: { asset: string; reason: string }[];
     slot: Slot;
     date: string;
     brief: string;
@@ -116,25 +121,72 @@
     });
   const preview = (a: Ref) =>
     "/api/archive/" + a.trip + "/preview/" + a.asset + "/" + a.revision;
-  const kind = (k: string) => (k === "video" ? "Rolka" : "Zdjęcie");
-  let alternatives = $derived(
-    data?.choices.filter((a) => {
-      const slot = replacing;
-      if (
-        !slot ||
-        (slot.goal === "print" && a.kind === "video") ||
-        data?.cards.some(
-          (c) =>
-            c.slot.revision === a.revision ||
-            (c.slot.day !== slot.day && c.slot.asset === a.asset),
-        )
-      )
-        return false;
-      return [a.asset, a.topic, a.place, kind(a.kind)].some((v) =>
-        v.toLowerCase().includes(search.trim().toLowerCase()),
-      );
-    }) ?? [],
+  const kind = (k: string) =>
+    k === "video"
+      ? "Klip"
+      : k === "lightroom"
+        ? "Eksport Lightroom"
+        : "Zdjęcie JPEG";
+  let recommended = $derived(
+    data?.cards.find((c) => c.slot.day === replacing?.day)?.alternatives ?? [],
   );
+  const priority = (a: Choice) => {
+    const index = recommended.findIndex((r) => r.asset === a.asset);
+    return index < 0 ? recommended.length : index;
+  };
+  let alternatives = $derived(
+    data?.choices
+      .filter((a) => {
+        const slot = replacing;
+        if (
+          !slot ||
+          (slot.goal === "print" && a.kind === "video") ||
+          data?.cards.some(
+            (c) =>
+              c.slot.revision === a.revision ||
+              (c.slot.day !== slot.day && c.slot.asset === a.asset),
+          )
+        )
+          return false;
+        return [a.asset, a.topic, a.place, kind(a.kind), "#" + a.trip].some(
+          (v) => v.toLowerCase().includes(search.trim().toLowerCase()),
+        );
+      })
+      .sort((a, b) => priority(a) - priority(b)) ?? [],
+  );
+  async function rights(card: Card, target: "allowed" | "blocked") {
+    const s = card.slot;
+    const action =
+      target === "allowed"
+        ? "Potwierdzić prawa do użycia"
+        : "Zablokować użycie";
+    if (
+      busy ||
+      !card.kind ||
+      !confirm(
+        `${action} tylko tej wersji?\nWyjazd #${s.trip} · Kadr #${s.asset}\n${s.revision}\nDecyzja dotyczy całego archiwum. Nie uruchamia publikacji.`,
+      )
+    )
+      return;
+    busy = true;
+    error = "";
+    try {
+      await request("/api/archive/" + s.trip + "/review", {
+        action: "rights",
+        asset: s.asset,
+        revision: s.revision,
+        expected: card.ready ? "allowed" : "unknown",
+        target,
+      });
+    } catch (e) {
+      error = e instanceof Error ? e.message : "Nie udało się zapisać decyzji.";
+      data = undefined;
+      return;
+    } finally {
+      busy = false;
+    }
+    await load(week);
+  }
   async function load(date: string, change?: object) {
     if (busy) return;
     busy = true;
@@ -389,7 +441,7 @@
                 aria-label={days[s.day] + " · " + s.pillar}
               >
                 <div class="entry">
-                  {#if card.kind && card.preview !== false}<button
+                  {#if card.kind && card.preview}<button
                       class="photo"
                       aria-label={"Otwórz w archiwum #" + s.asset}
                       disabled={busy}
@@ -412,8 +464,12 @@
                           : "Brak"} ·
                       {s.language.toUpperCase()}</strong
                     >
-                    {#if s.asset}<div class="foot">
-                        Wyjazd #{s.trip} · Kadr #{s.asset}
+                    {#if card.kind}<div class="foot">
+                        {kind(card.kind)} · Wyjazd #{s.trip} · Kadr #{s.asset}
+                        <details>
+                          <summary>Wersja {s.revision.slice(0, 12)}…</summary
+                          ><code>{s.revision}</code>
+                        </details>
                       </div>{/if}
                   </div>
                 </div>
@@ -442,11 +498,34 @@
                   </details>{/if}
                 {#if card.warnings.length}<div class="notice">
                     {#each card.warnings as w}<div>{w}</div>{/each}
-                    {#if card.kind && !card.ready}<button
-                        disabled={busy}
-                        onclick={() => review(s)}>Sprawdź w archiwum</button
-                      >{/if}
                   </div>{/if}
+                {#if card.kind}
+                  <div class="controls">
+                    <strong
+                      >{card.ready
+                        ? "Prawa potwierdzone"
+                        : "Prawa nieustalone"}</strong
+                    >
+                    {#if !card.ready}<button
+                        disabled={busy}
+                        onclick={() => rights(card, "allowed")}
+                        >Potwierdź prawa do tej wersji</button
+                      >{/if}
+                    <button
+                      disabled={busy}
+                      onclick={() => rights(card, "blocked")}
+                      >Zablokuj użycie</button
+                    >
+                    <button disabled={busy} onclick={() => review(s)}
+                      >Sprawdź w archiwum</button
+                    >
+                  </div>
+                {:else}
+                  <p>
+                    Pobierz miniatury lub odśwież wyjazd w Archiwum, a następnie
+                    wybierz „Wymień”.
+                  </p>
+                {/if}
                 <div class="controls">
                   {#if s.proposal}
                     {@const proposal = s.proposal}
@@ -508,7 +587,10 @@
                       search = "";
                       limit = 18;
                       picker.showModal();
-                    }}>Wymień</button
+                    }}
+                    >Wymień{card.alternatives.length
+                      ? " · propozycje: " + card.alternatives.length
+                      : ""}</button
                   >
                   {#if plan.cards.length > 1 || s.proposal}<button
                       disabled={busy}
@@ -578,11 +660,12 @@
   <input
     type="search"
     aria-label="Szukaj zamiennika"
-    placeholder="Temat, miejsce, rodzaj lub numer"
+    placeholder="Temat, miejsce, rodzaj, numer kadru lub #wyjazd"
     bind:value={search}
   />
   <div class="grid">
     {#each alternatives.slice(0, limit) as a (a.asset)}
+      {@const suggestion = recommended.find((r) => r.asset === a.asset)}
       <button
         onclick={() => {
           picker.close();
@@ -594,13 +677,22 @@
           });
         }}
       >
-        <img src={preview(a)} alt="" loading="lazy" />{kind(a.kind)} #{a.asset}
+        {#if a.preview}<img
+            src={preview(a)}
+            alt=""
+            loading="lazy"
+          />{:else}<span>Brak podglądu</span>{/if}
+        {kind(a.kind)} #{a.asset}
+        <span>Wyjazd #{a.trip} · Wersja {a.revision.slice(0, 12)}…</span>
         <span>{a.topic || a.place}</span>
+        {#if suggestion}<strong>Polecane · {suggestion.reason}</strong>{/if}
+        <span>{a.reasons.join(" · ")}</span>
         <span
-          >{a.ready ? "Gotowe" : "Sprawdź prawa"}{a.used
-            ? " · Powtórka"
+          >Znane publikacje · {a.uses}{a.recently_planned
+            ? " · W planie w ostatnich 12 tygodniach"
             : ""}</span
         >
+        <strong>{a.ready ? "Prawa potwierdzone" : "Prawa nieustalone"}</strong>
       </button>
     {:else}<p>Brak zamienników.</p>{/each}
   </div>
@@ -610,6 +702,9 @@
 </dialog>
 
 <style>
+  code {
+    overflow-wrap: anywhere;
+  }
   section {
     max-width: 780px;
     margin: auto;
@@ -719,10 +814,6 @@
     color: #68441c;
     margin: 12px 0;
     font-size: 14px;
-  }
-  .notice button {
-    margin-top: 8px;
-    background: #fffefa;
   }
   .status {
     margin-top: 24px;

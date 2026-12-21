@@ -40,6 +40,25 @@ pub(crate) async fn check_planning(app: App, expected: serde_json::Value) {
     wire(Agent::new(app, || None), Some(expected), None).await;
 }
 
+pub(crate) async fn read_week(app: App, cfg: Config, monday: NaiveDate) -> serde_json::Value {
+    let agent = Agent::new(app, move || Some(cfg.clone()));
+    let http = weekly_response(agent.clone(), monday.to_string())
+        .await
+        .unwrap()
+        .0;
+    let mcp = agent
+        .weekly_plan(Parameters(Week {
+            monday: monday.to_string(),
+        }))
+        .await
+        .unwrap()
+        .0;
+    let bytes = serde_json::to_vec(&http).unwrap();
+    assert!(bytes.len() <= MAX_BYTES);
+    assert_eq!(bytes, serde_json::to_vec(&mcp).unwrap());
+    serde_json::to_value(http).unwrap()
+}
+
 pub(crate) async fn check_matches(
     app: App,
     confirmed: serde_json::Value,
@@ -175,6 +194,29 @@ async fn database_snapshots_weekly_agent_gaps() {
     let monday = "2099-01-05";
     let library = cfg.library.clone();
     let agent = Agent::new(app.clone(), move || Some(cfg.clone()));
+    use axum::response::IntoResponse;
+    for bad in ["bad-date", "2099-01-06", "2099-1-5", "2101-01-03"] {
+        let response = weekly_response(agent.clone(), bad.into())
+            .await
+            .into_response();
+        assert_eq!(response.status(), 422);
+        let body = axum::body::to_bytes(response.into_body(), MAX_BYTES)
+            .await
+            .unwrap();
+        let hint = std::str::from_utf8(&body).unwrap();
+        assert!(hint.contains("poniedziałku") && hint.contains("RRRR-MM-DD"));
+        assert!(!hint.contains("CSV"));
+    }
+    assert_eq!(
+        db.query_one(
+            "SELECT count(*) FROM agent_reads WHERE tool='weekly_plan' AND result_count IS NULL",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        4
+    );
     assert!(
         weekly_response(agent.clone(), monday.into())
             .await
@@ -231,7 +273,7 @@ async fn database_snapshots_weekly_agent_gaps() {
         .await
         .unwrap()
         .get::<_, i64>(0),
-        4
+        8
     );
     assert_eq!(
         db.query_one("SELECT draft FROM weekly_plans", &[])
@@ -250,7 +292,7 @@ async fn database_snapshots_agent() {
     if std::env::var_os("LIGHTDESK_DB_TEST").is_none() {
         return;
     }
-    let (_dir, cfg) = setup_with_digest(&"a".repeat(64));
+    let (_dir, cfg) = setup_with_digest(&"b".repeat(64));
     let (app, db, schema) = db_fixture().await;
     let mut posts = crate::data::parse(crate::EXAMPLE).unwrap();
     for p in &mut posts {
@@ -396,6 +438,29 @@ async fn database_snapshots_agent() {
     assert!(!draft.plan_approved);
     assert_eq!(draft.days.len(), 2);
     assert!(draft.days.iter().all(|d| d.proposal.is_some() && !d.ready));
+    let http = weekly_response(agent.clone(), week().0.monday)
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(
+        serde_json::to_value(&http).unwrap(),
+        serde_json::to_value(&draft).unwrap()
+    );
+    for day in &draft.days {
+        let chosen = day.proposal.as_ref().unwrap();
+        assert_eq!(chosen.revision.len(), 64);
+        assert!(day.preview_available);
+        assert_eq!(day.confirmed_publications, Some(0));
+        assert_eq!(day.alternatives.len(), 1);
+        let alternative = &day.alternatives[0];
+        assert!(alternative.rights_review_required && alternative.preview_available);
+        assert!(
+            draft
+                .days
+                .iter()
+                .all(|d| d.proposal.as_ref().unwrap().revision != alternative.revision)
+        );
+    }
     db.batch_execute(
         "UPDATE archive_assets SET rights='blocked' WHERE asset=1;
         UPDATE archive_assets SET disposition='hidden' WHERE asset<>1",
@@ -440,7 +505,7 @@ async fn database_snapshots_agent() {
         )
         .await
         .unwrap();
-    assert_eq!(counts.get::<_, i64>(0), 17);
+    assert_eq!(counts.get::<_, i64>(0), 18);
     assert_eq!(counts.get::<_, i64>(1), 3);
     assert_eq!(counts.get::<_, i64>(2), 0);
     db.batch_execute("INSERT INTO agent_reads(tool) SELECT 'insights' FROM generate_series(1,520)")
