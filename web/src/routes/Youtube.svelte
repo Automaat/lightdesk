@@ -343,7 +343,7 @@
               </p>
             {/if}
           {/each}
-          <details>
+          <details class="coverage">
             <summary
               >Zakres danych · zadania z odpowiedzią: {coverage.reduce(
                 (n, [, s]) => n + s.fetched,
@@ -666,6 +666,10 @@
   }
   details p {
     margin: 10px 0;
+  }
+  .coverage {
+    min-width: 0;
+    max-width: none;
   }
   .scroll {
     overflow: auto;

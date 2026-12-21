@@ -105,28 +105,19 @@ pub(super) async fn tick(app: &App, service: &Service) -> Result<(), Error> {
 }
 
 async fn batch(db: &mut Client, g: &Google, row: &Row) -> Result<(), Error> {
-    let old = g.open(row)?;
-    let grant = g
-        .token(&[("grant_type", "refresh_token"), ("refresh_token", &old)])
-        .await?;
-    let channel = g.channel(&grant.access).await?;
-    if channel.id != row.get::<_, &str>("channel") {
-        g.revoke(grant.refresh.as_deref().unwrap_or(&old)).await;
-        return Err(Error::Revoked);
-    }
+    let VerifiedChannel {
+        channel,
+        access,
+        rotated,
+    } = verify_channel(g, row).await?;
     let binding: &str = row.get("binding");
-    let credential = grant
-        .refresh
-        .as_deref()
-        .map(|token| g.seal(&channel.id, token))
-        .transpose()?;
     if db
         .execute(
             "UPDATE youtube y SET credential=coalesce($1,y.credential),verified=now(),title=$4
         FROM youtube_history h WHERE h.channel=y.channel AND h.binding=$2 AND y.credential=$3
         AND y.verified>now()-interval '28 days'",
             &[
-                &credential,
+                &rotated,
                 &binding,
                 &row.get::<_, &[u8]>("credential"),
                 &label(&channel.snippet.title),
@@ -142,7 +133,7 @@ async fn batch(db: &mut Client, g: &Google, row: &Row) -> Result<(), Error> {
         WHERE binding=$2 RETURNING started",&[&published,&binding]).await?.get(0);
     let source = Source {
         google: g,
-        token: &grant.access,
+        token: &access,
         channel: &channel.id,
         start,
         end: today(db).await? - chrono::Duration::days(1),

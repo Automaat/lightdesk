@@ -410,6 +410,13 @@ async fn database_snapshots_youtube() {
         .unwrap();
     refresh(&app, &svc, None).await.unwrap();
     assert_eq!(fake.calls.load(Ordering::SeqCst), 5);
+    // History claimed this credential before the recent sync committed.
+    assert!(
+        db.query_one("SELECT credential=$1 FROM youtube", &[&encrypted])
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+    );
     let initial = status().await;
     assert_eq!(initial["data"]["state"], "ready", "{initial}");
     assert_eq!(initial["data"]["reports"]["requested"], initial["recent"]);

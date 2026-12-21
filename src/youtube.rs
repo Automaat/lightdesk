@@ -225,7 +225,13 @@ async fn status(
     ))
 }
 
-async fn fetch(tx: &Transaction<'_>, g: &Google, row: &Row, period: Period) -> Result<(), Error> {
+struct VerifiedChannel {
+    channel: reports::Channel,
+    access: String,
+    rotated: Option<Vec<u8>>,
+}
+
+async fn verify_channel(g: &Google, row: &Row) -> Result<VerifiedChannel, Error> {
     let old = g.open(row)?;
     let grant = g
         .token(&[("grant_type", "refresh_token"), ("refresh_token", &old)])
@@ -235,13 +241,33 @@ async fn fetch(tx: &Transaction<'_>, g: &Google, row: &Row, period: Period) -> R
         g.revoke(grant.refresh.as_deref().unwrap_or(&old)).await;
         return Err(Error::Revoked);
     }
-    let credential = g.seal(&channel.id, grant.refresh.as_deref().unwrap_or(&old))?;
+    // History compares the claimed ciphertext before writing. A fresh nonce
+    // for an unchanged token would invalidate a concurrent history batch.
+    let rotated = grant
+        .refresh
+        .as_deref()
+        .filter(|token| *token != old)
+        .map(|token| g.seal(&channel.id, token))
+        .transpose()?;
+    Ok(VerifiedChannel {
+        channel,
+        access: grant.access,
+        rotated,
+    })
+}
+
+async fn fetch(tx: &Transaction<'_>, g: &Google, row: &Row, period: Period) -> Result<(), Error> {
+    let VerifiedChannel {
+        channel,
+        access,
+        rotated,
+    } = verify_channel(g, row).await?;
     tx.execute(
-        "UPDATE youtube SET credential=$1,verified=now(),title=$2",
-        &[&credential, &label(&channel.snippet.title)],
+        "UPDATE youtube SET credential=coalesce($1,credential),verified=now(),title=$2",
+        &[&rotated, &label(&channel.snippet.title)],
     )
     .await?;
-    let result = g.reports(&grant.access, period, &channel.id).await?;
+    let result = g.reports(&access, period, &channel.id).await?;
     let ids: Vec<_> = result
         .videos
         .iter()
