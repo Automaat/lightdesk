@@ -1,5 +1,6 @@
 mod auth;
 pub(crate) mod history;
+mod matching;
 pub(crate) mod planning;
 mod reports;
 #[cfg(test)]
@@ -38,6 +39,7 @@ impl Service {
             .route("/api/youtube/sync", post(manual))
             .route("/api/youtube/disconnect", post(disconnect))
             .route("/api/youtube/link", post(link))
+            .route("/api/youtube/match", post(matching::decide))
             .route("/api/youtube/agents", post(agents))
             .layer(Extension(self.clone()))
     }
@@ -221,7 +223,7 @@ async fn status(
         "connected_at":settings.as_ref().and_then(|r|r.get::<_,Option<DateTime<Utc>>>(3)),
         "untrusted_title":settings.as_ref().and_then(|r|r.get::<_,Option<String>>(2)),
         "recent":Period::recent(today(&tx).await?),"data":data,"links":associations,
-        "history":history::overview(&tx).await?}),
+        "history":history::overview(&tx).await?, "matches":matching::board(&tx).await?}),
     ))
 }
 
@@ -272,13 +274,9 @@ async fn fetch(tx: &Transaction<'_>, g: &Google, row: &Row, period: Period) -> R
         .videos
         .iter()
         .filter(|v| v.kind == "SHORTS" && v.untrusted_title.is_some())
-        .map(|v| &v.video)
+        .map(|v| v.video.as_str())
         .collect();
-    tx.execute(
-        "UPDATE youtube_links SET verified=now() WHERE video=ANY($1)",
-        &[&ids],
-    )
-    .await?;
+    matching::renew(tx, &ids).await?;
     let body = serde_json::to_string(&result).map_err(|_| Error::Storage)?;
     tx.execute(
         "UPDATE youtube SET report=$1,fetched=now(),problem=NULL,next_run=now()+interval '1 day'",
@@ -314,6 +312,7 @@ async fn refresh(app: &App, service: &Service, manual: Option<Period>) -> Result
     }
     tx.batch_execute(
         "DELETE FROM youtube_links WHERE verified<=now()-interval '28 days';
+        DELETE FROM youtube_rejections WHERE verified<=now()-interval '28 days';
         UPDATE youtube SET report=NULL,fetched=NULL WHERE fetched<=now()-interval '28 days';",
     )
     .await?;
@@ -436,23 +435,20 @@ async fn link(State(app): State<App>, Json(p): Json<Link>) -> Result<Json<bool>,
     if links(&tx).await?.get(&p.video) != p.expected.as_ref() {
         return Err(Error::YoutubeLink);
     }
-    tx.execute("DELETE FROM youtube_links WHERE video=$1", &[&p.video])
-        .await?;
-    if let Some(id) = p.media_id {
+    if let Some(post) = &p.media_id {
         let eligible = reports
             .videos
             .iter()
             .any(|v| v.video == p.video && v.kind == "SHORTS" && v.untrusted_title.is_some());
-        if !eligible {
-            return Err(Error::YoutubeLink);
-        }
-        let inserted=tx.execute("INSERT INTO youtube_links(channel,video,media_id)
-                SELECT $1,$2,$3 WHERE EXISTS(SELECT FROM snapshots WHERE media_id=$3) ON CONFLICT DO NOTHING",
-                &[&row.get::<_,&str>(0),&p.video,&id]).await?;
-        if inserted != 1 {
+        if !eligible
+            || !matching::board(&tx)
+                .await?
+                .is_some_and(|b| b.allows_link(&p.video, post))
+        {
             return Err(Error::YoutubeLink);
         }
     }
+    matching::save(&tx, &p.video, p.expected.as_deref(), p.media_id.as_deref()).await?;
     tx.commit().await?;
     Ok(Json(true))
 }

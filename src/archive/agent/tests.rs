@@ -35,10 +35,22 @@ fn only_typed_reads() {
 }
 
 pub(crate) async fn check_planning(app: App, expected: serde_json::Value) {
-    wire(Agent::new(app, || None), Some(expected)).await;
+    wire(Agent::new(app, || None), Some(expected), None).await;
 }
 
-async fn wire(agent: Agent, expected: Option<serde_json::Value>) {
+pub(crate) async fn check_matches(
+    app: App,
+    confirmed: serde_json::Value,
+    suggested: serde_json::Value,
+) {
+    wire(Agent::new(app, || None), None, Some([confirmed, suggested])).await;
+}
+
+async fn wire(
+    agent: Agent,
+    expected: Option<serde_json::Value>,
+    matches: Option<[serde_json::Value; 2]>,
+) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let (client, server) = tokio::io::duplex(32768);
     let task =
@@ -51,10 +63,18 @@ async fn wire(agent: Agent, expected: Option<serde_json::Value>) {
         json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"insights","arguments":{"limit":1}}}),
         json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"cross_platform_insights","arguments":{}}}),
         json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"youtube_history","arguments":{}}}),
+        json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"youtube_history","arguments":{"section":"confirmed","limit":20}}}),
+        json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"youtube_history","arguments":{"section":"suggested","limit":1}}}),
         json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"publish","arguments":{}}}),
         json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search_library","arguments":{"publish":true}}}),
     ];
     for msg in messages {
+        if let Some(id) = msg["id"].as_u64()
+            && id > 2
+            && (id >= 8) != matches.is_some()
+        {
+            continue;
+        }
         if expected.is_some() && msg["id"] == 3 {
             continue;
         }
@@ -73,6 +93,10 @@ async fn wire(agent: Agent, expected: Option<serde_json::Value>) {
         match msg["id"].as_i64().unwrap() {
             1 => assert!(result["capabilities"]["tools"].is_object()),
             2 => assert_eq!(result["tools"].as_array().unwrap().len(), 6),
+            n @ 8..=9 => assert_eq!(
+                result["structuredContent"],
+                matches.as_ref().unwrap()[n as usize - 8]
+            ),
             7 => {
                 assert_eq!(result["structuredContent"]["version"], 1);
                 assert_eq!(result["structuredContent"]["section"], "overview");
@@ -132,9 +156,12 @@ async fn database_snapshots_agent() {
     archive::sync(&app, Arc::new(cfg.clone()), 1).await.unwrap();
     let copy = cfg.clone();
     let agent = Agent::new(app.clone(), move || Some(copy.clone()));
-    tokio::time::timeout(std::time::Duration::from_secs(8), wire(agent.clone(), None))
-        .await
-        .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        wire(agent.clone(), None, None),
+    )
+    .await
+    .unwrap();
     let read = agent.read.connect().await.unwrap();
     assert_eq!(
         read.query_one("SHOW transaction_read_only", &[])

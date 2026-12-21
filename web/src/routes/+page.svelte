@@ -469,7 +469,7 @@
       >
     </nav>
     {#if view === "youtube"}
-      <Youtube posts={report.sample ? [] : report.posts} />
+      <Youtube />
     {:else if view === "portfolio"}
       <nav class="portfolio-sections" aria-label="Sekcje portfolio">
         {#each Object.keys(sections) as key}

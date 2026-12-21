@@ -127,6 +127,16 @@ CREATE TABLE IF NOT EXISTS youtube_links (
   media_id text UNIQUE NOT NULL,
   verified timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE youtube ADD COLUMN IF NOT EXISTS match_epoch text NOT NULL DEFAULT gen_random_uuid()::text;
+ALTER TABLE youtube ADD COLUMN IF NOT EXISTS match_version bigint NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS youtube_rejections (
+  owner boolean NOT NULL DEFAULT true REFERENCES profile(one) ON DELETE CASCADE,
+  channel text NOT NULL REFERENCES youtube(channel) ON DELETE CASCADE,
+  video text NOT NULL,
+  media_id text NOT NULL,
+  verified timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(video,media_id)
+);
 CREATE TABLE IF NOT EXISTS growth_feed (
   owner boolean PRIMARY KEY REFERENCES instagram(one) ON DELETE CASCADE DEFAULT true,
   trends text,
