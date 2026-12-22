@@ -22,6 +22,6 @@ tempfile = "3"
 rusty-s3 = { version = "0.12.0", default-features = false, features = ["rustcrypto"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 zip = { version = "9.9.0", default-features = false }
-base64 = "0.22.1"
+base64 = "0.23.1"
 rmcp = { version = "3.15.0", default-features = false, features = ["server", "macros", "transport-io"] }
 schemars = "1"
